@@ -1,0 +1,198 @@
+# PiPhotos
+
+A small photo server for a Raspberry Pi with 1 GB of RAM. Anyone on the home network can open a web page, browse every photo in a folder as a thumbnail grid, view a photo full-size and upload new photos from a phone or laptop.
+
+It is one static Go binary, about 8 MB. There is no database, no Docker and no ML. Idle memory is around 16 MB. Thumbnailing a 12 MP photo peaks at roughly 50 MB for a JPEG and 110 MB for a HEIC. These figures were measured on a Mac; check them on the Pi with `systemctl status piphotos`.
+
+- Subfolders of the photos folder are albums. Files sitting directly in it go in **Unsorted**. Uploads go to `Uploads/YYYY/MM/`.
+- Formats: JPEG, PNG, GIF, WebP and HEIC/HEIF (iPhone). The format is detected from the file contents, not the extension.
+- Thumbnails are JPEGs cached in the cache folder. That folder is safe to delete: everything in it is regenerated.
+- Photos copied in over SCP, Samba or Syncthing appear within 5 minutes.
+
+## Which build for your Pi
+
+On the Pi, run:
+
+```sh
+getconf LONG_BIT   # 32 or 64: is the OS 32- or 64-bit?
+```
+
+| OS | Build with |
+|---|---|
+| 32-bit Raspberry Pi OS | `make pi` (default, `GOARCH=arm GOARM=7`) |
+| 64-bit Raspberry Pi OS | `make pi ARCH=arm64` |
+
+**Use 64-bit Raspberry Pi OS if you can.** The HEIC decoder has NEON-accelerated code on arm64. On 32-bit it falls back to plain Go, and a 12 MP iPhone photo can take 10 seconds or more to thumbnail. Every Pi from the Pi 3 onwards can run the 64-bit image. If yours is on 32-bit and you have iPhone photos, reinstall with the 64-bit image before deploying.
+
+## Install
+
+You need Go 1.26.4 or newer on the machine you build on, plus SSH access to the Pi as a user with `sudo`.
+
+```sh
+make pi ARCH=arm64                        # or plain `make pi` for 32-bit
+make deploy PI=pi@192.168.1.50 ARCH=arm64
+```
+
+`make deploy`:
+
+1. cross-compiles the binary;
+2. creates a `piphotos` system user and `/var/lib/piphotos/{photos,cache}` the first time;
+3. installs `/usr/local/bin/piphotos` and `/etc/systemd/system/piphotos.service`;
+4. enables and restarts the service;
+5. waits for `/healthz` to answer.
+
+Then open `http://192.168.1.50:8080` on any device on the same Wi-Fi.
+
+The service starts at boot and restarts if it crashes. Run `make logs PI=pi@192.168.1.50` to follow the request log.
+
+### Settings
+
+Settings are flags, with environment variables as fallbacks. On the Pi, put overrides in `/etc/default/piphotos`; `make deploy` never overwrites that file:
+
+```sh
+sudo tee /etc/default/piphotos <<'EOF'
+PIPHOTOS_DIR=/mnt/photos
+PIPHOTOS_CACHE=/var/lib/piphotos/cache
+EOF
+sudo systemctl restart piphotos
+```
+
+| Flag | Env | Default | Meaning |
+|---|---|---|---|
+| `-photos` | `PIPHOTOS_DIR` | `./photos` | Folder of originals. Subfolders are albums. |
+| `-cache` | `PIPHOTOS_CACHE` | `./cache` | Thumbnail cache. Safe to delete. |
+| `-addr` | `PIPHOTOS_ADDR` | `:8080` | Listen address. If you change the port, also set `PIPHOTOS_HEALTH_URL` and pass `PORT=` to `make deploy`. |
+| `-max-upload-mb` | `PIPHOTOS_MAX_UPLOAD_MB` | `50` | Per-file upload limit. |
+| `-workers` | `PIPHOTOS_WORKERS` | `1` | Concurrent thumbnail jobs. Keep at 1 on a 1 GB Pi. |
+| `-pregen` | `PIPHOTOS_PREGEN` | `true` | Make small thumbnails for the whole library in the background after each scan. |
+| `-backup-stamp` | `PIPHOTOS_BACKUP_STAMP` | (none) | A file whose modification time is the last backup. When set, the header shows "Last backup HH:MM". Have your backup job `touch` it. |
+
+The service file sets the Pi defaults: photos in `/var/lib/piphotos/photos`, cache in `/var/lib/piphotos/cache`.
+
+## Photos on a USB drive
+
+An SD card wears out and is small, so a USB drive is a better home for the originals. Desktop Raspberry Pi OS automounts drives under `/media/<user>/<label>`, but only after someone logs in to the desktop, and only for that user. On a headless server, mount the drive at boot instead:
+
+```sh
+lsblk -f                          # find the drive's UUID and filesystem
+sudo mkdir -p /mnt/photos
+```
+
+Add one line to `/etc/fstab`, choosing by filesystem:
+
+```
+# ext4 (best: Linux permissions, hard power-cut safe journal)
+UUID=xxxx-xxxx  /mnt/photos  ext4   defaults,noatime,nofail  0  2
+# exFAT or FAT32 (readable on Mac/Windows): files are owned by piphotos
+UUID=xxxx-xxxx  /mnt/photos  exfat  defaults,noatime,nofail,uid=piphotos,gid=piphotos,umask=022  0  0
+```
+
+```sh
+sudo mount -a
+sudo chown -R piphotos:piphotos /mnt/photos    # ext4 only
+echo 'PIPHOTOS_DIR=/mnt/photos' | sudo tee -a /etc/default/piphotos
+```
+
+Make the service wait for the drive at boot:
+
+```sh
+sudo systemctl edit piphotos
+# add:
+#   [Unit]
+#   RequiresMountsFor=/mnt/photos
+sudo systemctl restart piphotos
+```
+
+If the drive already holds photos under `/media/pi/MyDrive`, you can point `PIPHOTOS_DIR` straight at that path. The `piphotos` user must be able to read it, and to write to it if you want uploads.
+
+Keep the cache on the SD card (the default) or on the drive. Either works. It is only thumbnails.
+
+## Give the Pi a fixed address
+
+Bookmarks keep working only if the Pi's IP doesn't change. The easiest way is a **DHCP reservation** in your router's admin page: find the Pi in the connected-devices list and choose "always use this address".
+
+To set it on the Pi instead (Raspberry Pi OS Bookworm uses NetworkManager):
+
+```sh
+nmcli connection show                       # find the connection name, e.g. "preconfigured" or "Wired connection 1"
+sudo nmcli connection modify "preconfigured" \
+  ipv4.method manual \
+  ipv4.addresses 192.168.1.50/24 \
+  ipv4.gateway 192.168.1.1 \
+  ipv4.dns "192.168.1.1"
+sudo nmcli connection up "preconfigured"
+```
+
+Pick an address outside your router's DHCP range. On older Bullseye images, edit `/etc/dhcpcd.conf` instead.
+
+## Remote access with Tailscale
+
+PiPhotos has no passwords and no HTTPS, by design. **Don't forward port 8080 on your router.** To reach it away from home, install [Tailscale](https://tailscale.com) on the Pi and your phone:
+
+```sh
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+```
+
+Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any device on your tailnet. For HTTPS with a real certificate, run `sudo tailscale serve --bg 8080`, which serves the app at `https://<pi-name>.<tailnet>.ts.net`.
+
+## iPhone photos (HEIC)
+
+- The originals are stored exactly as uploaded. The "Original" download link returns the untouched `.heic` with `Content-Type: image/heic`.
+- The grid and viewer only load JPEG thumbnails, so HEIC photos display in Chrome and Firefox, not just Safari.
+- Rotation comes from the HEIC container (`irot`/`imir`), applied once.
+- Colours: iPhone photos are Display P3. Each thumbnail carries the original's ICC colour profile (for HEIC, JPEG, PNG and WebP), so wide-gamut colours aren't shown dull.
+- To upload true originals from an iPhone, choose **Options → Current** in the photo picker if your iOS version offers it. Otherwise iOS may send a converted sRGB JPEG with a random name.
+- For the grid, the small thumbnail iPhones embed in each HEIC is used when present, which avoids a full decode. The viewer size needs a full decode: a second or two on a Pi 4 with 64-bit OS, longer on a Pi 3 or 32-bit.
+- Depending on its settings, iOS Safari may convert HEIC to JPEG when uploading. Either is accepted.
+- Live Photos arrive as a `.heic` plus a `.mov`. The `.mov` is ignored.
+
+## How it behaves
+
+- **Scanning.** The whole folder is walked at start-up and every 5 minutes. Unchanged files are not re-read. An upload is indexed immediately. Hidden files and folders (`.name`) are skipped, as are Synology `@eaDir` folders, and the cache folder if it is inside the photos folder.
+- **Thumbnails.** Two sizes: 320 px (grid) and 1600 px (viewer), long edge, JPEG quality 80. They are made on first request by a bounded worker pool and cached permanently. Each cache file records the original's size and mtime, so editing a photo regenerates its thumbnails. While a thumbnail is being made the server answers at once with a placeholder (or the previous thumbnail). The grid shows a spinner and polls until it is ready.
+- **Uploads.** Each file is streamed to a temp file next to its destination and checked to be a real image (by content). It is then renamed into place, so a power cut can't leave a half-written photo. Name collisions get `-1`, `-2`, …
+- **Shutdown.** SIGTERM finishes in-flight requests for up to 5 s.
+- **Logs.** One line per request (method, path, status, duration) goes to stdout, which lands in the journal.
+
+## HTTP API
+
+| Method | Path | |
+|---|---|---|
+| GET | `/` | Web app |
+| GET | `/api/albums` | `[{key, name, count, cover}]`. The first entry is "All photos", with key `_all`. |
+| GET | `/api/albums/{album}` | `{album, photos: [{id, name, album, taken, width, height, size, format, thumb, large, original, thumbReady}]}`, newest first. |
+| GET | `/api/photos/{id}/thumb` | 320 px JPEG. `Cache-Control: immutable` when `?v=` matches. |
+| GET | `/api/photos/{id}/large` | 1600 px JPEG |
+| GET | `/api/photos/{id}/original` | Original file. Add `?download=1` for `Content-Disposition: attachment`. |
+| POST | `/api/upload` | `multipart/form-data`, one or more files. Returns `201 {ids: [...]}`. Errors: `413` too large, `415` not an image. |
+| GET | `/api/status` | `{photos, lastBackup}` |
+| GET | `/healthz` | `ok` |
+
+A photo `id` is the base64url encoding of its path relative to the photos folder. Ids that decode to an absolute path or contain `..` are rejected with 400. Only indexed files are ever served, and symlinks that resolve outside the photos folder are ignored.
+
+## Development
+
+```sh
+make test      # go test -race ./...
+make run       # serves ./photos on :8080
+```
+
+The layout:
+
+```
+main.go              flags, wiring, HTTP server, graceful shutdown
+internal/library     folder scan, in-memory index, ids, format sniffing, EXIF
+internal/thumbs      decode, orient, resize, disk cache, worker pool
+internal/api         HTTP handlers, upload, request log
+internal/web         embedded index.html, app.js, style.css
+deploy/              systemd unit
+testdata/            HEIC fixtures (see testdata/README.md)
+```
+
+## Checking it on the Pi
+
+1. `make pi && make deploy PI=...`, then `sudo reboot` and check that the site comes back.
+2. Upload 20 photos from a phone while watching `systemctl status piphotos` (the `Memory:` line) or `top -p $(pidof piphotos)`. It should stay under 200 MB.
+3. `scp` a JPEG into the photos folder. It should appear within 5 minutes without a restart.
+4. `curl -i http://<pi>:8080/api/photos/Li4vZXRjL3Bhc3N3ZA/original` (the id of `../etc/passwd`) should return 400.

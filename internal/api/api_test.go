@@ -1,0 +1,577 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"piphotos/internal/library"
+	"piphotos/internal/testutil"
+	"piphotos/internal/thumbs"
+)
+
+type env struct {
+	t    *testing.T
+	root string
+	lib  *library.Library
+	th   *thumbs.Service
+	srv  *Server
+	h    http.Handler
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	root := t.TempDir()
+	lib, err := library.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib.SetLogger(t.Logf)
+	th, err := thumbs.New(t.TempDir(), 1, func(p *library.Photo) (string, error) { return lib.Resolve(p.Path) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	th.SetLogger(t.Logf)
+	srv := &Server{
+		Lib:       lib,
+		Thumbs:    th,
+		MaxUpload: 1 << 20,
+		Web: fstest.MapFS{
+			"index.html": {Data: []byte("<!doctype html><title>PiPhotos</title>")},
+			"app.js":     {Data: []byte("//js")},
+			"style.css":  {Data: []byte("/*css*/")},
+		},
+		Now: func() time.Time { return time.Date(2026, 11, 14, 9, 42, 0, 0, time.Local) },
+	}
+	return &env{t, root, lib, th, srv, srv.Handler()}
+}
+
+func (e *env) put(rel string, data []byte) {
+	e.t.Helper()
+	full := filepath.Join(e.root, filepath.FromSlash(rel))
+	os.MkdirAll(filepath.Dir(full), 0o755)
+	if err := os.WriteFile(full, data, 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) scan() {
+	e.t.Helper()
+	if err := e.lib.Scan(); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) do(req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (e *env) get(path string) *httptest.ResponseRecorder {
+	return e.do(httptest.NewRequest("GET", path, nil))
+}
+
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("bad JSON %q: %v", rec.Body.String(), err)
+	}
+	return v
+}
+
+func jpg(t *testing.T) []byte { return testutil.JPEG(t, testutil.Landscape(400, 200), 0, "") }
+
+func TestHealthz(t *testing.T) {
+	e := newEnv(t)
+	rec := e.get("/healthz")
+	if rec.Code != 200 || rec.Body.String() != "ok" {
+		t.Fatalf("healthz = %d %q", rec.Code, rec.Body)
+	}
+}
+
+func TestWebApp(t *testing.T) {
+	e := newEnv(t)
+	for path, want := range map[string]string{"/": "PiPhotos", "/app.js": "//js", "/style.css": "/*css*/"} {
+		rec := e.get(path)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("GET %s = %d %q", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := e.get("/nope"); rec.Code != 404 {
+		t.Errorf("GET /nope = %d, want 404", rec.Code)
+	}
+}
+
+func TestAlbumsAndPhotos(t *testing.T) {
+	e := newEnv(t)
+	e.put("loose.jpg", jpg(t))
+	e.put("Trip/old.jpg", testutil.JPEG(t, testutil.Landscape(400, 200), 1, "2020:01:01 12:00:00"))
+	e.put("Trip/new.jpg", testutil.JPEG(t, testutil.Landscape(400, 200), 1, "2024:05:06 07:08:09"))
+	b, _ := os.ReadFile("../../testdata/sample.heic")
+	e.put("Trip/IMG_1.HEIC", b)
+	e.scan()
+
+	rec := e.get("/api/albums")
+	if rec.Code != 200 {
+		t.Fatalf("albums = %d", rec.Code)
+	}
+	albums := decode[[]albumJSON](t, rec)
+	if len(albums) != 3 || albums[0].Key != AllAlbum || albums[0].Count != 4 ||
+		albums[1].Name != "Trip" || albums[1].Count != 3 || albums[2].Name != "Unsorted" {
+		t.Fatalf("albums = %+v", albums)
+	}
+	if albums[1].Cover == "" {
+		t.Error("album has no cover")
+	}
+
+	rec = e.get("/api/albums/Trip")
+	if rec.Code != 200 {
+		t.Fatalf("album = %d", rec.Code)
+	}
+	resp := decode[struct{ Photos []photoJSON }](t, rec)
+	if len(resp.Photos) != 3 {
+		t.Fatalf("photos = %+v", resp.Photos)
+	}
+	// Newest first: the HEIC has no EXIF date so uses its (recent) mtime.
+	names := []string{resp.Photos[0].Name, resp.Photos[1].Name, resp.Photos[2].Name}
+	if names[0] != "IMG_1.HEIC" || names[1] != "new.jpg" || names[2] != "old.jpg" {
+		t.Errorf("order = %v", names)
+	}
+	if got := resp.Photos[1].Taken; got != "2024-05-06T07:08:09" {
+		t.Errorf("taken = %q", got)
+	}
+	p := resp.Photos[0]
+	if p.Format != "heic" || p.Width != 400 || p.Height != 200 || p.ThumbReady ||
+		!strings.HasPrefix(p.Thumb, "/api/photos/"+p.ID+"/thumb?v=") {
+		t.Errorf("photo = %+v", p)
+	}
+
+	if rec := e.get("/api/albums/" + AllAlbum); rec.Code != 200 || len(decode[struct{ Photos []photoJSON }](t, rec).Photos) != 4 {
+		t.Errorf("all photos = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.get("/api/albums/Nope"); rec.Code != 404 {
+		t.Errorf("missing album = %d", rec.Code)
+	}
+	if rec := e.get("/api/albums/" + url.PathEscape("Unsorted")); rec.Code != 200 {
+		t.Errorf("Unsorted = %d", rec.Code)
+	}
+}
+
+func TestThumbPendingThenReady(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	p := e.lib.All()[0]
+	url := "/api/photos/" + p.ID + "/thumb?v=" + thumbs.Stamp(p)
+
+	rec := e.get(url)
+	if rec.Code != 200 || rec.Header().Get("X-Thumb-Pending") != "1" ||
+		rec.Header().Get("Cache-Control") != "no-store" || !bytes.Equal(rec.Body.Bytes(), thumbs.Placeholder) {
+		t.Fatalf("pending thumb = %d %v", rec.Code, rec.Header())
+	}
+
+	// Run the queued job.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.th.Start(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for !e.th.Ready(p, thumbs.Small) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	rec = e.get(url)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/jpeg" ||
+		rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		rec.Header().Get("X-Thumb-Pending") != "" {
+		t.Fatalf("ready thumb = %d %v", rec.Code, rec.Header())
+	}
+	if !bytes.HasPrefix(rec.Body.Bytes(), []byte{0xFF, 0xD8}) {
+		t.Error("thumbnail is not a JPEG")
+	}
+
+	// Large: pending first, then served once generated.
+	lurl := "/api/photos/" + p.ID + "/large?v=" + thumbs.Stamp(p)
+	if rec := e.get(lurl); rec.Header().Get("X-Thumb-Pending") != "1" {
+		t.Error("large should be pending")
+	}
+	for !e.th.Ready(p, thumbs.Large) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rec := e.get(lurl); rec.Code != 200 || rec.Header().Get("Content-Type") != "image/jpeg" || rec.Header().Get("X-Thumb-Pending") != "" {
+		t.Errorf("large = %d %v", rec.Code, rec.Header())
+	}
+
+	// After the original changes the old thumbnail is served as a stale
+	// stand-in while the new one is made.
+	later := p.ModTime.Add(time.Minute)
+	os.Chtimes(filepath.Join(e.root, "a.jpg"), later, later)
+	cancel()
+	e.scan()
+	p2 := e.lib.All()[0]
+	rec = e.get("/api/photos/" + p2.ID + "/thumb?v=" + thumbs.Stamp(p2))
+	if rec.Header().Get("X-Thumb-Pending") != "1" || !bytes.HasPrefix(rec.Body.Bytes(), []byte{0xFF, 0xD8}) {
+		t.Errorf("stale thumb = %v, body starts %x", rec.Header(), rec.Body.Bytes()[:4])
+	}
+}
+
+func TestOriginal(t *testing.T) {
+	e := newEnv(t)
+	heicBytes, _ := os.ReadFile("../../testdata/sample.heic")
+	e.put("Trip/IMG_1.HEIC", heicBytes)
+	e.scan()
+	p := e.lib.All()[0]
+
+	rec := e.get("/api/photos/" + p.ID + "/original")
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/heic" ||
+		!bytes.Equal(rec.Body.Bytes(), heicBytes) || rec.Header().Get("Content-Disposition") != "" {
+		t.Fatalf("original = %d %v", rec.Code, rec.Header())
+	}
+	rec = e.get("/api/photos/" + p.ID + "/original?download=1")
+	if cd := rec.Header().Get("Content-Disposition"); cd != `attachment; filename=IMG_1.HEIC` {
+		t.Errorf("Content-Disposition = %q", cd)
+	}
+
+	// Range requests work, for resumable downloads.
+	req := httptest.NewRequest("GET", "/api/photos/"+p.ID+"/original", nil)
+	req.Header.Set("Range", "bytes=0-3")
+	if rec := e.do(req); rec.Code != 206 || rec.Body.Len() != 4 {
+		t.Errorf("range = %d len %d", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestPathTraversalRejected(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	// A real file outside the photos folder.
+	outside := filepath.Join(filepath.Dir(e.root), "secret.jpg")
+	os.WriteFile(outside, []byte("secret"), 0o644)
+	t.Cleanup(func() { os.Remove(outside) })
+
+	for _, rel := range []string{
+		"../etc/passwd",
+		"../../../../../../etc/passwd",
+		"/etc/passwd",
+		"../secret.jpg",
+		"a/../../secret.jpg",
+		outside,
+	} {
+		id := library.EncodeID(rel)
+		for _, kind := range []string{"original", "thumb", "large"} {
+			rec := e.get("/api/photos/" + id + "/" + kind)
+			if rec.Code != 400 && rec.Code != 404 {
+				t.Errorf("%s %q = %d, want 400/404", kind, rel, rec.Code)
+			}
+			if strings.Contains(rec.Body.String(), "root:") || strings.Contains(rec.Body.String(), "secret") {
+				t.Errorf("%s %q leaked file contents", kind, rel)
+			}
+		}
+	}
+	for _, id := range []string{"..", "%2e%2e%2fetc%2fpasswd", "not*base64"} {
+		rec := e.get("/api/photos/" + id + "/original")
+		if rec.Code == http.StatusTemporaryRedirect {
+			// ServeMux cleans a literal ".." segment and redirects; the
+			// cleaned path must not serve anything either.
+			rec = e.get(rec.Header().Get("Location"))
+		}
+		if rec.Code != 400 && rec.Code != 404 {
+			t.Errorf("raw id %q = %d", id, rec.Code)
+		}
+	}
+	// A valid-looking id for a file that exists but was never indexed.
+	e.put("later.jpg", jpg(t))
+	if rec := e.get("/api/photos/" + library.EncodeID("later.jpg") + "/original"); rec.Code != 404 {
+		t.Errorf("unindexed file = %d, want 404", rec.Code)
+	}
+}
+
+type part struct {
+	name string
+	data []byte
+}
+
+func multipartBody(t *testing.T, parts ...part) (io.Reader, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, p := range parts {
+		w, err := mw.CreateFormFile("file", p.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write(p.data)
+	}
+	mw.Close()
+	return &buf, mw.FormDataContentType()
+}
+
+func (e *env) upload(parts ...part) *httptest.ResponseRecorder {
+	body, ct := multipartBody(e.t, parts...)
+	req := httptest.NewRequest("POST", "/api/upload", body)
+	req.Header.Set("Content-Type", ct)
+	return e.do(req)
+}
+
+func TestUpload(t *testing.T) {
+	e := newEnv(t)
+	heicBytes, _ := os.ReadFile("../../testdata/sample.heic")
+	rec := e.upload(
+		part{"IMG_0001.jpg", jpg(t)},
+		part{"IMG_0001.jpg", jpg(t)},     // collision
+		part{"IMG_0002.HEIC", heicBytes}, // stored untouched
+		part{"../../evil.jpg", jpg(t)},   // directory part stripped
+	)
+	if rec.Code != 201 {
+		t.Fatalf("upload = %d %s", rec.Code, rec.Body)
+	}
+	resp := decode[struct{ IDs []string }](t, rec)
+	if len(resp.IDs) != 4 {
+		t.Fatalf("ids = %v", resp.IDs)
+	}
+	dir := filepath.Join(e.root, "Uploads", "2026", "11")
+	for _, name := range []string{"IMG_0001.jpg", "IMG_0001-1.jpg", "IMG_0002.HEIC", "evil.jpg"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s not stored: %v", name, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "IMG_0001.jpg")); err == nil && fi.Mode().Perm() != 0o644 {
+		t.Errorf("uploaded file mode = %v, want 0644", fi.Mode().Perm())
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "IMG_0002.HEIC")); !bytes.Equal(got, heicBytes) {
+		t.Error("HEIC was modified on upload")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(e.root), "evil.jpg")); err == nil {
+		t.Error("upload escaped the photos folder")
+	}
+	// Indexed immediately, in the Uploads album.
+	for _, id := range resp.IDs {
+		p, err := e.lib.Get(id)
+		if err != nil || p.Album != "Uploads" {
+			t.Errorf("uploaded %s not indexed: %v %+v", id, err, p)
+		}
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, ".upload-*")); len(matches) != 0 {
+		t.Errorf("temp files left behind: %v", matches)
+	}
+
+	// A third upload with the same name gets -2.
+	if rec := e.upload(part{"IMG_0001.jpg", jpg(t)}); rec.Code != 201 {
+		t.Fatalf("upload = %d", rec.Code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "IMG_0001-2.jpg")); err != nil {
+		t.Error("second collision not renamed to -2")
+	}
+}
+
+func TestUploadHEICWithWrongExtension(t *testing.T) {
+	e := newEnv(t)
+	heicBytes, _ := os.ReadFile("../../testdata/sample.heic")
+	rec := e.upload(part{"photo.jpg", heicBytes})
+	if rec.Code != 201 {
+		t.Fatalf("upload = %d %s", rec.Code, rec.Body)
+	}
+	id := decode[struct{ IDs []string }](t, rec).IDs[0]
+	p, _ := e.lib.Get(id)
+	if p.Format != library.HEIC || p.Name != "photo.jpg" {
+		t.Errorf("photo = %+v", p)
+	}
+	if rec := e.get("/api/photos/" + id + "/original"); rec.Header().Get("Content-Type") != "image/heic" {
+		t.Errorf("content type = %q", rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestUploadNonImage(t *testing.T) {
+	e := newEnv(t)
+	rec := e.upload(part{"notes.jpg", []byte("this is not an image at all")})
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("non-image upload = %d %s", rec.Code, rec.Body)
+	}
+	dir := filepath.Join(e.root, "Uploads", "2026", "11")
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		t.Errorf("files left after rejected upload: %v", entries)
+	}
+	// A Live Photo .mov is not accepted either.
+	rec = e.upload(part{"IMG_0001.MOV", []byte("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ")})
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("mov upload = %d", rec.Code)
+	}
+}
+
+func TestUploadTooLarge(t *testing.T) {
+	e := newEnv(t)
+	e.srv.MaxUpload = 64 << 10
+	big := testutil.JPEG(t, noise(1000, 1000), 0, "")
+	if int64(len(big)) <= e.srv.MaxUpload {
+		t.Fatalf("test image only %d bytes", len(big))
+	}
+	rec := e.upload(part{"big.jpg", big})
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload = %d %s", rec.Code, rec.Body)
+	}
+	entries, _ := os.ReadDir(filepath.Join(e.root, "Uploads", "2026", "11"))
+	if len(entries) != 0 {
+		t.Errorf("files left after oversized upload: %v", entries)
+	}
+
+	// Exactly at the limit is fine.
+	e.srv.MaxUpload = int64(len(big))
+	if rec := e.upload(part{"big.jpg", big}); rec.Code != 201 {
+		t.Errorf("upload at the limit = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestUploadBadRequests(t *testing.T) {
+	e := newEnv(t)
+	req := httptest.NewRequest("POST", "/api/upload", strings.NewReader("x"))
+	req.Header.Set("Content-Type", "text/plain")
+	if rec := e.do(req); rec.Code != 400 {
+		t.Errorf("non-multipart = %d", rec.Code)
+	}
+	body, ct := multipartBody(t)
+	req = httptest.NewRequest("POST", "/api/upload", body)
+	req.Header.Set("Content-Type", ct)
+	if rec := e.do(req); rec.Code != 400 {
+		t.Errorf("empty multipart = %d", rec.Code)
+	}
+	if rec := e.get("/api/upload"); rec.Code != 405 {
+		t.Errorf("GET upload = %d, want 405", rec.Code)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	e := newEnv(t)
+	rec := e.get("/api/status")
+	s := decode[struct {
+		Photos     int
+		LastBackup *string
+	}](t, rec)
+	if rec.Code != 200 || s.LastBackup != nil {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body)
+	}
+	stamp := filepath.Join(t.TempDir(), "last-backup")
+	os.WriteFile(stamp, nil, 0o644)
+	when := time.Date(2026, 11, 14, 2, 14, 0, 0, time.Local)
+	os.Chtimes(stamp, when, when)
+	e.srv.BackupStamp = stamp
+	s = decode[struct {
+		Photos     int
+		LastBackup *string
+	}](t, e.get("/api/status"))
+	if s.LastBackup == nil || *s.LastBackup != "2026-11-14T02:14:00" {
+		t.Errorf("lastBackup = %v", s.LastBackup)
+	}
+}
+
+func TestSanitizeName(t *testing.T) {
+	cases := map[string]string{
+		"IMG_0001.HEIC":       "IMG_0001.HEIC",
+		"../../etc/passwd":    "passwd.jpg",
+		`C:\Users\me\pic.png`: "pic.png",
+		".hidden.jpg":         "hidden.jpg",
+		"":                    "upload.jpg",
+		"bad\x00name\n.jpg":   "badname.jpg",
+		"no-extension":        "no-extension.jpg",
+		"  spaced.jpg ":       "spaced.jpg",
+	}
+	for in, want := range cases {
+		if got := SanitizeName(in, library.JPEG); got != want {
+			t.Errorf("SanitizeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := SanitizeName("IMG", library.HEIC); got != "IMG.heic" {
+		t.Errorf("heic ext = %q", got)
+	}
+	long := strings.Repeat("é", 300) + ".jpg"
+	if got := SanitizeName(long, library.JPEG); len(got) > 200 || !strings.HasSuffix(got, ".jpg") {
+		t.Errorf("long name = %d bytes", len(got))
+	}
+}
+
+func TestFreeName(t *testing.T) {
+	dir := t.TempDir()
+	for _, want := range []string{"a.jpg", "a-1.jpg", "a-2.jpg"} {
+		got, err := FreeName(dir, "a.jpg")
+		if err != nil || got != want {
+			t.Fatalf("FreeName = %q, %v; want %q", got, err, want)
+		}
+		os.WriteFile(filepath.Join(dir, got), nil, 0o644)
+	}
+	if got, _ := FreeName(dir, "b"); got != "b" {
+		t.Errorf("no-ext = %q", got)
+	}
+}
+
+func TestLogging(t *testing.T) {
+	var buf bytes.Buffer
+	logger := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(logger)
+
+	h := Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/x", nil))
+	if !strings.Contains(buf.String(), "GET /x 418 ") {
+		t.Errorf("log line = %q", buf.String())
+	}
+}
+
+// noise is an image that JPEG cannot compress much.
+func noise(w, h int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	x := uint32(1)
+	for i := range img.Pix {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		img.Pix[i] = byte(x)
+	}
+	return img
+}
+
+func TestLargeWaitAnswersWhenReady(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	p := e.lib.All()[0]
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.th.Start(ctx)
+
+	start := time.Now()
+	rec := e.get("/api/photos/" + p.ID + "/large?v=" + thumbs.Stamp(p) + "&wait=1")
+	if rec.Code != 200 || rec.Header().Get("X-Thumb-Pending") != "" || !bytes.HasPrefix(rec.Body.Bytes(), []byte{0xFF, 0xD8}) {
+		t.Fatalf("wait=1 = %d %v", rec.Code, rec.Header())
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
+func TestLargeWaitGivesUpWithContext(t *testing.T) {
+	e := newEnv(t) // workers never started: the job can't finish
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	p := e.lib.All()[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest("GET", "/api/photos/"+p.ID+"/large?wait=1", nil).WithContext(ctx)
+	rec := e.do(req)
+	if rec.Header().Get("X-Thumb-Pending") != "1" {
+		t.Errorf("expected placeholder after the client gave up, got %v", rec.Header())
+	}
+}

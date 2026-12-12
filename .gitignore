@@ -1,0 +1,6 @@
+/bin/
+/photos/
+/cache/
+/testdata/IMG_*.JPG
+/testdata/*.AVI
+.DS_Store

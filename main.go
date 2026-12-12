@@ -1,0 +1,137 @@
+// Command piphotos is a lightweight photo server for a Raspberry Pi.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strconv"
+	"syscall"
+	"time"
+
+	"piphotos/internal/api"
+	"piphotos/internal/library"
+	"piphotos/internal/thumbs"
+	"piphotos/internal/web"
+)
+
+// rescanInterval picks up photos copied in over SCP or Syncthing.
+const rescanInterval = 5 * time.Minute
+
+func envOr(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			log.Fatalf("%s: %v", key, err)
+		}
+		return n
+	}
+	return def
+}
+
+func main() {
+	log.SetFlags(log.LstdFlags)
+	var (
+		photosDir   = flag.String("photos", envOr("PIPHOTOS_DIR", "./photos"), "folder containing originals; subfolders are albums (env PIPHOTOS_DIR)")
+		cacheDir    = flag.String("cache", envOr("PIPHOTOS_CACHE", "./cache"), "thumbnail cache folder, safe to delete (env PIPHOTOS_CACHE)")
+		addr        = flag.String("addr", envOr("PIPHOTOS_ADDR", ":8080"), "listen address (env PIPHOTOS_ADDR)")
+		maxUploadMB = flag.Int("max-upload-mb", envInt("PIPHOTOS_MAX_UPLOAD_MB", 50), "per-file upload limit in MB (env PIPHOTOS_MAX_UPLOAD_MB)")
+		workers     = flag.Int("workers", envInt("PIPHOTOS_WORKERS", 1), "concurrent thumbnail jobs; keep at 1 on a 1 GB Pi (env PIPHOTOS_WORKERS)")
+		backupStamp = flag.String("backup-stamp", envOr("PIPHOTOS_BACKUP_STAMP", ""), "optional file whose mtime is the last backup time, shown in the header (env PIPHOTOS_BACKUP_STAMP)")
+		pregen      = flag.Bool("pregen", envOr("PIPHOTOS_PREGEN", "true") == "true", "pre-generate small thumbnails in the background (env PIPHOTOS_PREGEN)")
+	)
+	flag.Parse()
+	if *maxUploadMB < 1 {
+		log.Fatal("-max-upload-mb must be at least 1")
+	}
+
+	// A soft heap limit keeps the GC aggressive on a 1 GB Pi. GOMEMLIMIT in
+	// the environment still wins.
+	if _, ok := os.LookupEnv("GOMEMLIMIT"); !ok {
+		debug.SetMemoryLimit(160 << 20)
+	}
+
+	if err := run(*photosDir, *cacheDir, *addr, int64(*maxUploadMB)<<20, *workers, *backupStamp, *pregen); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupStamp string, pregen bool) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	lib, err := library.New(photosDir, cacheDir)
+	if err != nil {
+		return fmt.Errorf("photos folder: %w", err)
+	}
+	th, err := thumbs.New(cacheDir, workers, func(p *library.Photo) (string, error) {
+		return lib.Resolve(p.Path)
+	})
+	if err != nil {
+		return fmt.Errorf("cache folder: %w", err)
+	}
+	th.Start(ctx)
+	if pregen {
+		lib.OnScan(th.Pregen)
+	}
+
+	srv := &api.Server{
+		Lib:         lib,
+		Thumbs:      th,
+		MaxUpload:   maxUpload,
+		BackupStamp: backupStamp,
+		Web:         web.FS,
+	}
+	httpSrv := &http.Server{
+		Addr:              addr,
+		Handler:           api.Logging(srv.Handler()),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	// Serve straight away; the first scan fills the index in the background
+	// so /healthz answers even on a large library.
+	go func() {
+		start := time.Now()
+		if err := lib.Scan(); err != nil {
+			log.Printf("initial scan: %v", err)
+			return
+		}
+		log.Printf("indexed %d photos in %v", len(lib.All()), time.Since(start).Round(time.Millisecond))
+	}()
+	go lib.Run(ctx, rescanInterval)
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Printf("piphotos listening on %s (photos %s, cache %s)", addr, lib.Root(), cacheDir)
+		errc <- httpSrv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+		log.Print("shutting down")
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := httpSrv.Shutdown(sctx); err != nil {
+			return fmt.Errorf("shutdown: %w", err)
+		}
+	}
+	return nil
+}

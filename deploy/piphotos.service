@@ -1,0 +1,43 @@
+[Unit]
+Description=PiPhotos photo server
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=piphotos
+Group=piphotos
+
+# Defaults. Override them in /etc/default/piphotos (see README), which
+# `make deploy` never touches.
+Environment=PIPHOTOS_DIR=/var/lib/piphotos/photos
+Environment=PIPHOTOS_CACHE=/var/lib/piphotos/cache
+Environment=PIPHOTOS_ADDR=:8080
+Environment=PIPHOTOS_MAX_UPLOAD_MB=50
+Environment=PIPHOTOS_WORKERS=1
+Environment=PIPHOTOS_HEALTH_URL=http://127.0.0.1:8080/healthz
+EnvironmentFile=-/etc/default/piphotos
+
+ExecStart=/usr/local/bin/piphotos
+# Only count the start as successful once /healthz answers; otherwise
+# Restart=on-failure tries again.
+ExecStartPost=/bin/sh -c 'for i in $(seq 1 40); do curl -fsS "$PIPHOTOS_HEALTH_URL" >/dev/null 2>&1 && exit 0; sleep 0.5; done; echo "healthz did not answer" >&2; exit 1'
+Restart=on-failure
+RestartSec=5
+
+# SIGTERM triggers a graceful shutdown that waits up to 5 s for requests.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# Safety net on a 1 GB Pi. Normal peak is well under 200 MB.
+MemoryMax=400M
+
+# Light hardening that still allows photos on /home, /media or /mnt.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target
