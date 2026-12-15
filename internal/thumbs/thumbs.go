@@ -83,6 +83,13 @@ const cacheVersion = "3"
 // forever.
 func Stamp(p *library.Photo) string { return cacheVersion + "-" + p.Stamp() }
 
+func PreviewStamp(p *library.Photo, size Size) string {
+	if size == Large && p.Format == library.HEIC {
+		return "4-" + p.Stamp()
+	}
+	return Stamp(p)
+}
+
 // minEmbeddedShort is the smallest short edge of a HEIC's embedded
 // thumbnail worth using for Small. iPhones embed 320×240, which is below
 // it, so in practice HEIC grid thumbnails come from a full decode.
@@ -180,7 +187,7 @@ func (s *Service) Path(p *library.Photo, size Size) string {
 // not current but an older one exists, stale is true and path names it.
 func (s *Service) Lookup(p *library.Photo, size Size) (path string, ready, stale bool) {
 	path = s.Path(p, size)
-	want := Stamp(p)
+	want := PreviewStamp(p, size)
 
 	s.mu.Lock()
 	got, ok := s.known[path]
@@ -384,11 +391,20 @@ func (s *Service) Generate(p *library.Photo, size Size) error {
 	if size == Large {
 		large := Scale(img, Large)
 		img = nil
+		var small image.Image
+		if !s.Ready(p, Small) {
+			small = Scale(large, Small)
+		}
+		if p.Format == library.HEIC {
+			if path, err := s.resolve(p); err == nil {
+				appleGainMapPreview(path, large)
+			}
+		}
 		if err := s.write(p, Large, large, icc); err != nil {
 			return err
 		}
-		if !s.Ready(p, Small) {
-			return s.write(p, Small, Scale(large, Small), icc)
+		if small != nil {
+			return s.write(p, Small, small, icc)
 		}
 		return nil
 	}
@@ -457,7 +473,7 @@ func (s *Service) write(p *library.Photo, size Size, img image.Image, icc []byte
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: size.quality()}); err != nil {
 		return err
 	}
-	stamp := Stamp(p)
+	stamp := PreviewStamp(p, size)
 	data := withICC(withComment(buf.Bytes(), stampPrefix+stamp), icc)
 
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
