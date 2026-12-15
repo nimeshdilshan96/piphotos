@@ -3,6 +3,7 @@
   'use strict';
 
   const ALL = '_all';
+  const mobileLayout = matchMedia('(max-width: 600px)');
   const POLL_PENDING_MS = 3000;  // while any thumbnail is still being made
   const REFRESH_MS = 60000;      // pick up photos copied in over SSH
   const LARGE_RETRY_MS = 500;
@@ -134,12 +135,16 @@
     nav.replaceChildren(...state.albums.map((a) => {
       const b = el('button', 'pill');
       b.type = 'button';
+      b.dataset.album = a.key;
       b.setAttribute('aria-pressed', String(a.key === state.album));
       b.append(document.createTextNode(a.name));
       const c = el('span', 'count', a.count.toLocaleString());
       c.setAttribute('aria-label', a.count + ' photos');
       b.append(c);
-      b.addEventListener('click', () => selectAlbum(a.key));
+      b.addEventListener('click', () => {
+        const clearFilter = a.key === state.album && mobileLayout.matches;
+        selectAlbum(clearFilter ? ALL : a.key);
+      });
       return b;
     }));
   }
@@ -159,6 +164,7 @@
     const box = el('div', 'empty');
     box.append(el('h2', null, title), el('p', null, body));
     $('gallery').replaceChildren(box);
+    $('gallery-date').hidden = true;
   }
 
   function renderGallery() {
@@ -195,7 +201,45 @@
     });
     for (const id of state.tiles.keys()) if (!seen.has(id)) state.tiles.delete(id);
     gallery.replaceChildren(...nodes);
+    updateGalleryDate();
   }
+
+  function updateGalleryDate() {
+    if (!mobileLayout.matches || !state.photos.length) return;
+
+    // Rows are in photo order. Locate the first row below the sticky header
+    // without measuring every tile in a large library on each scroll.
+    const headerBottom = $('gallery-date').closest('header').getBoundingClientRect().bottom;
+    let first = 0;
+    let end = state.photos.length;
+    while (first < end) {
+      const mid = first + Math.floor((end - first) / 2);
+      const tile = state.tiles.get(state.photos[mid].id);
+      if (tile.getBoundingClientRect().bottom <= headerBottom) first = mid + 1;
+      else end = mid;
+    }
+
+    const label = $('gallery-date');
+    const photo = state.photos[Math.min(first, state.photos.length - 1)];
+    const day = photo.taken.slice(0, 10);
+    if (label.dateTime !== day) {
+      label.dateTime = day;
+      label.textContent = fmtDate.format(parseTaken(photo.taken));
+    }
+    label.hidden = false;
+  }
+
+  let galleryDateFrame = 0;
+  function scheduleGalleryDate() {
+    if (!mobileLayout.matches || galleryDateFrame) return;
+    galleryDateFrame = requestAnimationFrame(() => {
+      galleryDateFrame = 0;
+      updateGalleryDate();
+    });
+  }
+
+  window.addEventListener('scroll', scheduleGalleryDate, { passive: true });
+  window.addEventListener('resize', scheduleGalleryDate);
 
   // tile returns the element for a photo, reusing the existing one so loaded
   // images don't flash on every poll.

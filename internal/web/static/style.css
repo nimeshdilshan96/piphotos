@@ -23,7 +23,7 @@
   color-scheme: dark;
 }
 
-@media (prefers-color-scheme: light) {
+@media (prefers-color-scheme: light) and (width > 600px) {
   :root {
     --bg: #F7F7F5;
     --bg-raised: #FFFFFF;
@@ -112,10 +112,13 @@ button { font: inherit; color: inherit; }
 .logo { width: 24px; height: 24px; color: var(--accent); }
 
 .app-name {
+  margin: 0;
   font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
+
+.gallery-date { display: none; }
 
 .pills {
   display: flex;
@@ -487,27 +490,48 @@ button { font: inherit; color: inherit; }
 /* ---------- Phone ---------- */
 
 @media (max-width: 600px) {
+  :root { --bg: #000; --viewer-bg: #000; }
+
+  #app { display: grid; }
+  .top, .gallery { grid-area: 1 / 1; }
+
   .top {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    grid-template-areas: "brand actions" "pills pills";
-    gap: 0;
-    row-gap: 10px;
-    /* The design's 54px top is the iPhone status bar; the safe-area inset
-       is that space in a real browser. */
-    padding: max(10px, env(safe-area-inset-top)) 16px 12px;
-    background: var(--bg);
+    align-self: start;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    padding: max(9px, env(safe-area-inset-top)) 18px 8px;
+    background: transparent;
     border-bottom: 0;
+    color: #f7f8fa;
+    pointer-events: none;
   }
 
-  .brand { grid-area: brand; margin: 0; }
+  .top::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -32px;
+    z-index: -1;
+    background: linear-gradient(180deg, rgb(16 23 30 / 92%), rgb(16 23 30 / 68%) 60%, rgb(16 23 30 / 0%));
+  }
+
+  .brand { margin: 0; }
   .brand .logo { display: none; }
-  .app-name { font-size: 20px; }
-  .actions { grid-area: actions; }
-  .backup { display: none; }
+  .app-name { font-size: 32px; font-weight: 650; line-height: 1.07; }
+  .gallery-date {
+    display: block;
+    color: #e5e9ee;
+    font-size: 14px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .actions { display: none; }
 
   .pills {
-    grid-area: pills;
+    pointer-events: auto;
     flex-wrap: nowrap;
     overflow-x: auto;
     margin: 0 -16px;
@@ -515,25 +539,23 @@ button { font: inherit; color: inherit; }
     scrollbar-width: none;
   }
 
+  .pill:is([data-album="_all"], [data-album="Unsorted"]),
+  .pills:not(:has(.pill:not([data-album="_all"], [data-album="Unsorted"]))) { display: none; }
+
   .pills::-webkit-scrollbar { display: none; }
   .pill .count { display: none; }
 
-  .upload-btn {
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border-radius: 22px;
-    justify-content: center;
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-content: start;
+    padding: 0 0 40px;
+    gap: 2px;
   }
-
-  .upload-btn .icon { width: 20px; height: 20px; }
-  .upload-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-
-  .gallery { padding: 0 16px 40px; gap: 18px; }
-  .section { gap: 8px; }
-  .section-label { font-size: 13px; }
-  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
-  .tile { border-radius: 3px; }
+  .gallery .section, .gallery .grid { display: contents; }
+  .gallery .empty { grid-column: 1 / -1; }
+  .section-label { display: none; }
+  .tile, .v-strip button { border-radius: 0; }
 
   .upload-card {
     left: 12px;
