@@ -80,9 +80,27 @@
     const gallery = $('gallery');
     try {
       const data = await getJSON('/api/albums/' + encodeURIComponent(state.album));
-      state.source = data.photos || [];
+      const incoming = data.photos || [];
+      const samePhotos = state.loaded && incoming.length === state.source.length &&
+        incoming.every((p, i) => {
+          const old = state.source[i];
+          return old.id === p.id && old.thumb === p.thumb && old.taken === p.taken &&
+            old.album === p.album && old.name === p.name && old.format === p.format;
+        });
+      if (samePhotos) {
+        // Keep the grid mounted during polling. Filtered results share these objects.
+        incoming.forEach((p, i) => {
+          const old = state.source[i];
+          if (old.thumbReady === p.thumbReady) return;
+          old.thumbReady = p.thumbReady;
+          const card = state.tiles.get(p.id);
+          if (card) updateThumbnail(card, old);
+        });
+      } else {
+        state.source = incoming;
+        renderGallery();
+      }
       state.loaded = true;
-      renderGallery();
       viewer.refresh();
     } catch (err) {
       if (err.status === 404 && state.album !== ALL) {
@@ -265,24 +283,26 @@ follow()
     if($('order').selectedIndex)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
     $('collection').textContent=state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
-    const grid=el('div','grid')
+    const grid=gallery.querySelector('.grid') || el('div','grid')
     const cards=state.photos.map((p,i)=>{
       const card=tile(p,i)
       card.dataset.album=p.album
       card.dataset.month=p.taken.slice(0,7)
       card.dataset.date=dateLabel.format(parseTaken(p.taken))
-      grid.append(card)
+      const current=grid.children[i]
+      if(current!==card)grid.insertBefore(card,current||null)
       return card
     })
     const seen=new Set(state.photos.map(p=>p.id))
     for(const id of state.tiles.keys())if(!seen.has(id))state.tiles.delete(id)
+    while(grid.children.length>cards.length)grid.lastElementChild.remove()
+    if(grid.parentNode!==gallery)gallery.replaceChildren(grid)
     updateAtlas(cards)
     if(!cards.length){
       $('products').textContent=''
       showMessage(query?'No matching photos':'No photos yet',query?'Try another name, album or date.':'Upload photos to get started.')
       return
     }
-    gallery.replaceChildren(grid)
     track()
   }
 
@@ -315,6 +335,11 @@ follow()
     const d = parseTaken(p.taken);
     t.setAttribute('aria-label', 'Open ' + p.name + ', ' + fmtDate.format(d));
 
+    updateThumbnail(t, p);
+    return t;
+  }
+
+  function updateThumbnail(t, p) {
     const img = t.firstChild;
     if (p.thumbReady) {
       t.classList.remove('pending');
@@ -326,7 +351,6 @@ follow()
       t.classList.add('pending');
       img.src = p.thumb + '&pending=' + (++t._attempt);
     }
-    return t;
   }
 
   // ---------- Viewer ----------
