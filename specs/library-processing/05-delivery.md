@@ -1,0 +1,24 @@
+# 05 · Delivery plan and release checks
+
+Each milestone should be independently reviewable and reversible. This plan authorizes no change to the running Pi.
+
+| Milestone | Work | Ready when |
+| --- | --- | --- |
+| 1 · Durable index | Measure the baseline, choose a SQLite driver, add migrations, incremental metadata ingestion, job leases and restore tooling. | Counts reconcile against a complete scan. Restarts preserve progress. Missing drives do not erase records. A backup restores manual edits. |
+| 2 · Location map | Add GPS extraction, offline place lookup, aggregate map endpoints and filtering. Preserve existing responsive layout. | Verified coverage categories sum to the active library. Map labels and graph links pass synthetic tests. Raw coordinates stay private. |
+| 3 · Scheduled processing | Add job windows, throttling, progress, retry controls, maintenance and the nightly report. | A forced restart, interrupted job, overlapping scan, low disk and missed window recover without duplicate results. |
+| 4 · Search and tags | Benchmark local tagging, add reviewed tags and optional duplicate suggestions. | Search reflects corrections immediately. Existing results survive upgrades. Exact duplicate candidates are confirmed by digest. No files are removed. |
+| 5 · People | Implement owner authentication and authorization, opt-in processing, private review, correction and purge. | Negative permission tests, model evaluation and deletion/restore tests pass before enabling the feature. |
+
+## Validation on the Pi
+
+- Record CPU, memory, temperature, storage use, database size and browse latency on the current deployment. Measure the same values during backfill and normal nightly work. Start with a copied 100-photo mixed-format set. Use a smaller consented subset for face testing.
+- Preserve the v1 targets of less than 50 MB idle and 200 MB during ordinary thumbnail generation for the web service. Proposed additional gate for background work is at most 20% regression in warm gallery p95 latency, no out-of-memory kills and no sustained throttling. Reduce concurrency or leave optional features disabled if a gate fails.
+- Measure photos per hour by stage. Estimate nights for the backlog using usable seconds per window divided by measured seconds per photo. Recheck after the first three nights. Prioritize steady-state completion of new arrivals over historical throughput.
+- Test fixed-clock boundaries around midnight, daylight saving changes and reboots. Inject malformed EXIF, interrupted SQLite writes, missing models, read-only storage and an unavailable backup destination.
+- Run the full Go tests and vet, race tests where supported, both Pi cross-builds and a native ARM64 smoke test. Verify gallery, search, map, viewer, uploads and original downloads on desktop and at 320, 390 and 430 px.
+- Compare hashes of original files before and after the pilot. Verify sensitive fields are absent from ordinary API responses, logs and committed fixtures.
+
+## Rollout and rollback
+
+Start with features disabled. Snapshot state and keep the previous executable. Run a read-only comparison against the live library before switching index reads. Enable one capability at a time and review the overnight report. Keep the current scan path available for fallback. On failure, stop workers, disable the affected feature and restore the previous executable and compatible state snapshot if required. Preserve newer edits for reconciliation. Never roll back by deleting the photos directory.
