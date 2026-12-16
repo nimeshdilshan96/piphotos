@@ -21,42 +21,40 @@
 </svg>
 
 <div id="app">
-  <header class="top">
-    <div class="brand">
-      <svg class="icon logo" aria-hidden="true"><use href="#i-image"/></svg>
-      <span class="app-name">PiPhotos</span>
-    </div>
-    <nav class="pills" id="albums" aria-label="Albums"></nav>
-    <div class="actions">
-      <span class="backup" id="backup" hidden></span>
-      <label class="upload-btn">
+  <header><nav><a href="#products">Photos</a><a aria-disabled="true">Favorites</a><a href="#atlas">Maps</a><a aria-disabled="true">Videos</a><a aria-disabled="true">People</a><button id="settings" popovertarget="preferences">Settings</button></nav><aside><button aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></aside></header>
+<div id="library" popover><div id="albums"></div></div><div id="preferences" popover><div class="library-tools"><button popovertarget="library">Albums</button><label class="upload-btn">
         <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
         <span class="upload-text">Upload</span>
         <input id="file-input" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif">
-      </label>
-    </div>
-  </header>
+      </label></div><p id="backup" hidden></p>
+<label>Photos per row<select id="columns"><option>3</option><option>4</option><option selected>6</option><option>8</option></select></label>
+<label>Date order<select id="order"><option>Newest first</option><option>Oldest first</option></select></label>
+</div>
+<main><div class="hero"><div><div class="row"><b><span id="collection">LIBRARY</span></b><span id="total"></span></div><section><h1><span>PiPhotos</span></h1></section>
+<div class="actions"><input type="search" class="search-pill" placeholder="Search photos" aria-label="Search photos"><button id="pip" aria-label="Pip, your photo companion" title="Say hello to Pip">
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="3 3 66 66" shape-rendering="geometricPrecision">
+  <circle id="body" cx="36" cy="36" r="33" fill="#2A92FE"/>
+  <g id="face">
+    <g id="eyes" fill="#fff">
+      <rect id="left-eye" x="23" y="21" width="8" height="18" rx="4"/>
+      <rect id="right-eye" x="41" y="21" width="8" height="18" rx="4"/>
+    </g>
+  </g>
+</svg></button>
+</div>
+</div><dialog open id="atlas" aria-label="Album map">
+<canvas tabindex="0" aria-label="Album graph. Use left and right arrows to select photos, plus and minus to zoom."></canvas>
+<div class="bar top"><div><b>● PiPhotos / ATLAS</b><small id="stats"></small></div><div class="hint">Drag to rotate　·　Scroll to zoom　·　Select a dot</div><button id="leave">Expand</button></div>
+<div class="bar bottom"><span>Grouped by album and month</span><button id="restore">Reset view</button></div>
+<div class="inspect" hidden><img alt=""><div><span></span><small></small><button>Show in Photos ↗</button></div></div>
 
-  <main id="gallery" class="gallery" aria-live="polite" aria-busy="true"></main>
+</dialog></div><h2 id="products"></h2><div id="gallery" aria-live="polite" aria-busy="true"></div></main>
 </div>
 
 <div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-labelledby="v-name" hidden>
-  <div class="v-bar">
-    <div class="v-info">
-      <span class="v-name" id="v-name"></span>
-      <span class="v-meta" id="v-meta"></span>
-      <span class="badge v-format" id="v-format"></span>
-    </div>
-    <div class="v-actions">
-      <a class="v-btn v-download" id="v-download" href="#" download>
-        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
-        <span id="v-download-label">Original</span>
-      </a>
-      <button class="v-btn v-icon" id="v-close" type="button" aria-label="Close viewer">
-        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
-      </button>
-    </div>
-  </div>
+  <span class="visually-hidden" id="v-name"></span>
+  <a id="v-download" class="viewer-action" download>Download original</a>
+  <button id="v-close" class="viewer-action" type="button">Close viewer</button>
   <div class="v-stage" id="v-stage">
     <img id="v-img" alt="">
     <span class="v-loading" id="v-loading" hidden>
@@ -64,16 +62,10 @@
       <span class="visually-hidden">Loading</span>
     </span>
   </div>
-  <button class="v-nav v-prev" id="v-prev" type="button" aria-label="Previous photo">
-    <svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg>
-  </button>
-  <button class="v-nav v-next" id="v-next" type="button" aria-label="Next photo">
-    <svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg>
-  </button>
   <div class="v-strip" id="v-strip" aria-label="Nearby photos"></div>
 </div>
 
-<section id="upload-card" class="upload-card" aria-live="polite" hidden>
+<div id="upload-card" class="upload-card" aria-live="polite" hidden>
   <div class="uc-row">
     <span class="uc-title" id="uc-title"></span>
     <span class="uc-file" id="uc-file"></span>
@@ -83,7 +75,7 @@
   </div>
   <span class="uc-hint" id="uc-hint">Thumbnails appear as the Pi finishes them. HEIC takes a few seconds each.</span>
   <button class="uc-dismiss" id="uc-dismiss" type="button" hidden>Dismiss</button>
-</section>
+</div>
 
 <script src="/app.js"></script>
 </body>
