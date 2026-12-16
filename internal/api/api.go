@@ -114,7 +114,7 @@ func (s *Server) photoJSON(p *library.Photo) photoJSON {
 		Size:       p.Size,
 		Format:     string(p.Format),
 		Thumb:      base + "/thumb" + v,
-		Large:      base + "/large" + v,
+		Large:      base + "/large?v=" + url.QueryEscape(thumbs.PreviewStamp(p, thumbs.Large)),
 		Original:   base + "/original",
 		ThumbReady: s.Thumbs.Ready(p, thumbs.Small),
 	}
@@ -210,7 +210,7 @@ func (s *Server) thumb(size thumbs.Size) http.HandlerFunc {
 			w.Write(thumbs.Placeholder)
 			return
 		}
-		if r.URL.Query().Get("v") == thumbs.Stamp(p) {
+		if r.URL.Query().Get("v") == thumbs.PreviewStamp(p, size) {
 			// The URL changes whenever the original does.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
