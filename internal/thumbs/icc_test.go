@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"image"
 	"image/jpeg"
 	"math/rand"
 	"os"
@@ -57,7 +58,7 @@ func TestThumbnailsCarryProfile(t *testing.T) {
 		f := newFixture(t)
 		src := filepath.Join("../../testdata", name)
 		p := f.addFile(t, "Album/"+name, src)
-		want := readICC(src, p.Format)
+		want := srgbICC
 		for _, size := range []Size{Small, Large} {
 			if err := f.svc.Generate(p, size); err != nil {
 				t.Fatal(err)
@@ -78,15 +79,15 @@ func TestThumbnailsCarryProfile(t *testing.T) {
 	}
 }
 
-func TestNoProfileMeansNoAPP2(t *testing.T) {
+func TestUntaggedSourceUsesSRGB(t *testing.T) {
 	f := newFixture(t)
 	p := f.add(t, "a.jpg", testutil.JPEG(t, testutil.Landscape(400, 300), 0, ""))
 	if err := f.svc.Generate(p, Small); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(f.svc.Path(p, Small))
-	if bytes.Contains(b, []byte("ICC_PROFILE")) {
-		t.Error("profile written for a source without one")
+	if !bytes.Equal(jpegICC(bufio.NewReader(bytes.NewReader(b))), srgbICC) {
+		t.Error("missing sRGB output profile")
 	}
 }
 
@@ -146,5 +147,50 @@ func TestMalformedInputsDoNotPanic(t *testing.T) {
 		pngICC(bufio.NewReader(bytes.NewReader(in)))
 		webpICC(bufio.NewReader(bytes.NewReader(in)))
 		heicICC(bufio.NewReader(bytes.NewReader(in)))
+	}
+}
+
+// Display P3 uses the same transfer function as sRGB. Replace only the
+// three D50-adapted colourants so the test needs no external photo.
+func TestPreviewSRGBPixels(t *testing.T) {
+	profile := bytes.Clone(srgbICC)
+	for tag, xyz := range map[string][3]float64{
+		"rXYZ": {.5151, .2412, -.00105},
+		"gXYZ": {.29198, .69225, .04188},
+		"bXYZ": {.1571, .06657, .78407},
+	} {
+		data := iccTag(profile, tag)
+		for i, v := range xyz {
+			binary.BigEndian.PutUint32(data[8+i*4:], uint32(int32(v*65536)))
+		}
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for i := 0; i < len(img.Pix); i += 4 {
+		copy(img.Pix[i:], []byte{180, 90, 60, 255})
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}); err != nil {
+		t.Fatal(err)
+	}
+	original := withICC(buf.Bytes(), profile)
+	f := newFixture(t)
+	p := f.add(t, "source.jpg", original)
+	for _, size := range []Size{Large, Small} {
+		preview := f.thumb(t, p, size)
+		r, g, b, _ := preview.At(16, 16).RGBA()
+		// LittleCMS reference for Display P3 (180,90,60), allowing JPEG rounding.
+		for i, v := range []int{int(r >> 8), int(g >> 8), int(b >> 8)} {
+			want := [3]int{193, 83, 51}[i]
+			if v < want-4 || v > want+4 {
+				t.Errorf("%v channel %d: got %d want %d", size, i, v, want)
+			}
+		}
+		if !bytes.Equal(readICC(f.svc.Path(p, size), library.JPEG), srgbICC) {
+			t.Error("wrong preview profile")
+		}
+	}
+	after, err := os.ReadFile(filepath.Join(f.root, "source.jpg"))
+	if err != nil || !bytes.Equal(after, original) {
+		t.Fatal("original changed or unreadable", err)
 	}
 }

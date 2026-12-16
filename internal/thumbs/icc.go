@@ -14,10 +14,7 @@ import (
 
 // Colour profiles.
 //
-// Thumbnails keep the pixel values of the original, which are only
-// meaningful in the original's colour space. iPhone photos are Display P3,
-// so without the profile a browser reads them as sRGB and they look dull.
-// The original's ICC profile is therefore copied into each thumbnail.
+// Read the source profile for conversion into sRGB at preview size.
 
 const maxICC = 1 << 20 // anything bigger is not a display profile
 

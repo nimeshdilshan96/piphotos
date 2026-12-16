@@ -141,7 +141,7 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 - The originals are stored exactly as uploaded. The "Original" download link returns the untouched `.heic` with `Content-Type: image/heic`.
 - The grid and viewer only load JPEG thumbnails, so HEIC photos display in Chrome and Firefox, not just Safari.
 - Rotation comes from the HEIC container (`irot`/`imir`), applied once.
-- Colours: iPhone photos are Display P3. Each thumbnail carries the original's ICC colour profile (for HEIC, JPEG, PNG and WebP), so wide-gamut colours aren't shown dull.
+- Colours: small and large JPEG previews use sRGB. Embedded RGB matrix profiles such as Display P3 are converted after resizing. Untagged images are assumed to be sRGB. Unsupported ICC profiles are preserved for browser colour management. Original files are never converted.
 - To upload true originals from an iPhone, choose **Options → Current** in the photo picker if your iOS version offers it. Otherwise iOS may send a converted sRGB JPEG with a random name.
 - For the grid, the small thumbnail iPhones embed in each HEIC is used when present, which avoids a full decode. The viewer size needs a full decode: a second or two on a Pi 4 with 64-bit OS, longer on a Pi 3 or 32-bit.
 - Depending on its settings, iOS Safari may convert HEIC to JPEG when uploading. Either is accepted.

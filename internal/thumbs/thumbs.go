@@ -76,7 +76,7 @@ func (s Size) quality() int {
 
 // cacheVersion is part of every stamp. Bump it whenever thumbnails change
 // (size, filter, quality) so cached files and browser caches are refreshed.
-const cacheVersion = "3"
+const cacheVersion = "4"
 
 // Stamp identifies the current thumbnails of p: the original's size and
 // mtime plus the cache version. URLs carry it as ?v= so they can be cached
@@ -85,7 +85,7 @@ func Stamp(p *library.Photo) string { return cacheVersion + "-" + p.Stamp() }
 
 func PreviewStamp(p *library.Photo, size Size) string {
 	if size == Large && p.Format == library.HEIC {
-		return "4-" + p.Stamp()
+		return cacheVersion + "-gainmap-" + p.Stamp()
 	}
 	return Stamp(p)
 }
@@ -374,15 +374,13 @@ func (s *Service) Generate(p *library.Photo, size Size) error {
 	if err != nil {
 		grey := image.NewRGBA(image.Rect(0, 0, 400, 300))
 		draw.Draw(grey, grey.Bounds(), &image.Uniform{color.RGBA{0x55, 0x55, 0x55, 0xff}}, image.Point{}, draw.Src)
-		if werr := s.write(p, size, grey, nil); werr != nil {
+		if werr := s.write(p, size, grey, srgbICC); werr != nil {
 			return errors.Join(err, werr)
 		}
 		return err
 	}
 	defer debug.FreeOSMemory() // hand the decoded image back to the OS on a 1 GB Pi
 
-	// Keep the original's colour profile: the thumbnail's pixel values are
-	// in the same colour space.
 	var icc []byte
 	if path, err := s.resolve(p); err == nil {
 		icc = readICC(path, p.Format)
@@ -390,6 +388,7 @@ func (s *Service) Generate(p *library.Photo, size Size) error {
 
 	if size == Large {
 		large := Scale(img, Large)
+		icc = toSRGB(large, icc)
 		img = nil
 		var small image.Image
 		if !s.Ready(p, Small) {
@@ -408,7 +407,8 @@ func (s *Service) Generate(p *library.Photo, size Size) error {
 		}
 		return nil
 	}
-	return s.write(p, Small, Scale(img, Small), icc)
+	small := Scale(img, Small)
+	return s.write(p, Small, small, toSRGB(small, icc))
 }
 
 // decode returns an upright image of the original. For a small HEIC it uses

@@ -29,7 +29,7 @@
   const state = {
     albums: [],
     album: readAlbumFromHash() || ALL,
-    photos: [],
+    photos: [], source: [],
     tiles: new Map(), // photo id -> tile element, reused across refreshes
     pollTimer: 0,
     loaded: false,
@@ -50,6 +50,7 @@
     if (bytes >= 1e3) return Math.round(bytes / 1e3) + ' KB';
     return bytes + ' B';
   }
+
 
   // ---------- Data ----------
 
@@ -79,7 +80,7 @@
     const gallery = $('gallery');
     try {
       const data = await getJSON('/api/albums/' + encodeURIComponent(state.album));
-      state.photos = data.photos;
+      state.source = data.photos || [];
       state.loaded = true;
       renderGallery();
       viewer.refresh();
@@ -121,9 +122,7 @@
 
   function renderAlbums() {
     const nav = $('albums');
-    const albums = state.albums.filter((a) => a.key !== ALL && a.key !== 'Unsorted');
-    nav.hidden = albums.length === 0;
-    nav.replaceChildren(...albums.map((a) => {
+    nav.replaceChildren(...state.albums.map((a) => {
       const b = el('button', 'pill');
       b.type = 'button';
       b.setAttribute('aria-pressed', String(a.key === state.album));
@@ -131,7 +130,7 @@
       const c = el('span', 'count', a.count.toLocaleString());
       c.setAttribute('aria-label', a.count + ' photos');
       b.append(c);
-      b.addEventListener('click', () => selectAlbum(a.key === state.album ? ALL : a.key));
+      b.addEventListener('click', () => selectAlbum(a.key));
       return b;
     }));
   }
@@ -151,63 +150,141 @@
     const box = el('div', 'empty');
     box.append(el('h2', null, title), el('p', null, body));
     $('gallery').replaceChildren(box);
-    $('gallery-date').hidden = true;
   }
 
-  function renderGallery() {
-    const gallery = $('gallery');
-    if (state.photos.length === 0) {
-      showMessage('No photos yet', state.album === ALL
-        ? 'Copy photos into the photos folder on the Pi.'
-        : 'This album is empty.');
-      return;
+
+  const gallery=$('gallery'),updateAtlas=createAtlas()
+  const dateLabel=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric'})
+  const mobile=matchMedia('(max-width:760px)')
+  const columns=$('columns')
+  function syncColumns(){
+    if(!gallery.style.getPropertyValue('--columns'))columns.value=mobile.matches?'3':'6'
+  }
+  syncColumns()
+  mobile.addEventListener('change',syncColumns)
+  columns.onchange=()=>{gallery.style.setProperty('--columns',columns.value);track()}
+  $('order').onchange=renderGallery
+  $('albums').onclick=()=>$('library').hidePopover()
+  const nav=document.querySelector('nav')
+  nav.addEventListener('click',()=>nav.classList.remove('open'))
+  nav.querySelector('a').onclick=e=>{
+    e.preventDefault()
+    search.value=''
+    if(state.album!==ALL)selectAlbum(ALL)
+    else renderGallery()
+    window.scrollTo(0,0)
+  }
+  const pip=document.querySelector('#pip'),face=pip.querySelector('#face'),search=document.querySelector('input[type=search]')
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+const searchHints=['photos','albums','names','dates']
+let hintIndex=0
+function updateSearchHint(){
+ const hint=search.clientWidth<155?'Search':'Search '+searchHints[hintIndex]
+ if(search.placeholder!==hint)search.placeholder=hint
+}
+new ResizeObserver(updateSearchHint).observe(search)
+setInterval(()=>{
+ if(document.hidden||search.value||document.activeElement===search||reduced.matches)return
+ hintIndex=(hintIndex+1)%searchHints.length
+ updateSearchHint()
+},3000)
+let sleepTimer,reactionTimer,lookUntil=0
+function mood(state){
+ pip.dataset.mood=state
+}
+function awake(){
+ if(pip.dataset.mood==='sleep')mood('idle')
+ clearTimeout(sleepTimer)
+ sleepTimer=setTimeout(()=>{mood('sleep');face.style.transform='translateY(4px)'},20000)
+}
+function look(x,y){
+ const r=pip.getBoundingClientRect(),dx=x-r.left-r.width/2,dy=y-r.top-r.height/2
+ const scale=6/Math.max(80,Math.hypot(dx,dy))
+ face.style.transform='translate('+dx*scale+'px,'+dy*scale+'px)'
+}
+function react(state,target){
+ awake();clearTimeout(reactionTimer);mood(state)
+ lookUntil=performance.now()+700
+ if(target){const r=target.getBoundingClientRect();look(r.left+r.width/2,r.top+r.height/2)}
+ reactionTimer=setTimeout(()=>{mood('idle');face.style.transform=''},1100)
+}
+let flight
+function follow(event){
+ const row=search.parentElement
+ const docked=matchMedia('(max-width:760px)').matches ? scrollY>0 : document.querySelector('h1').getBoundingClientRect().top<=30
+ if(pip.classList.contains('docked')!==docked){
+  const from=pip.getBoundingClientRect()
+  flight?.cancel()
+  row.classList.toggle('docked',docked)
+  pip.classList.toggle('docked',docked)
+  if(event?.type==='scroll'&&!reduced.matches){
+   const to=pip.getBoundingClientRect()
+   const dx=from.x-to.x,dy=(docked?Math.max(from.y,108):from.y)-to.y
+   const move=(x,y)=>'translate('+x+'px,'+y+'px)'
+   flight=pip.animate([
+    {transform:move(dx,dy),zIndex:8},
+    {transform:move(dx*.5,dy*.5+Math.min(48,Math.abs(dx)*.09+12)),offset:.5,zIndex:8},
+    {transform:move(0,0),zIndex:8}
+   ],{duration:540,easing:'cubic-bezier(.35,0,.2,1)'})
+  }
+ }
+ react('idle',gallery.querySelector(".tile"))
+}
+window.addEventListener('pointermove',e=>{awake();if(performance.now()>lookUntil)look(e.clientX,e.clientY)},{passive:true})
+window.addEventListener('scroll',follow,{passive:true})
+window.addEventListener('resize',follow)
+window.addEventListener('keydown',awake)
+search.addEventListener('input',()=>react(!state.photos.length?'empty':search.value?'search':'happy',search))
+search.addEventListener('focus',()=>react('search',search))
+gallery.addEventListener('click',()=>react('happy',gallery.querySelector(".tile")))
+gallery.addEventListener('keydown',()=>react('happy',gallery.querySelector(".tile")))
+pip.onclick=()=>react('happy')
+function blink(){
+ if(!reduced.matches){pip.classList.add('blink');setTimeout(()=>pip.classList.remove('blink'),140)}
+ setTimeout(blink,2600+Math.random()*3700)
+}
+setTimeout(blink,1800)
+follow()
+  search.addEventListener('input',renderGallery)
+  function track(){
+    const grid=gallery.firstElementChild
+    if(!grid?.classList.contains('grid'))return
+    const stride=grid.firstChild.offsetHeight+parseFloat(getComputedStyle(grid).rowGap)
+    const y=$('products').getBoundingClientRect().bottom-grid.getBoundingClientRect().top
+    const row=Math.max(0,Math.floor((y+1)/stride))
+    const max=document.documentElement.scrollHeight-innerHeight
+    const i=max>0&&scrollY>=max-1?state.photos.length-1:Math.min(state.photos.length-1,row*Number(columns.value))
+    $('products').textContent=grid.children[i].dataset.date
+    $('products').style.setProperty('--position',100*scrollY/Math.max(1,max)+'%')
+  }
+  window.addEventListener('scroll',track,{passive:true})
+  window.addEventListener('resize',track)
+  function renderGallery(){
+    const query=search.value.trim().toLowerCase()
+    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format].join(' ').toLowerCase().includes(query))
+    if($('order').selectedIndex)state.photos.reverse()
+    $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
+    $('collection').textContent=state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
+    const grid=el('div','grid')
+    const cards=state.photos.map((p,i)=>{
+      const card=tile(p,i)
+      card.dataset.album=p.album
+      card.dataset.month=p.taken.slice(0,7)
+      card.dataset.date=dateLabel.format(parseTaken(p.taken))
+      grid.append(card)
+      return card
+    })
+    const seen=new Set(state.photos.map(p=>p.id))
+    for(const id of state.tiles.keys())if(!seen.has(id))state.tiles.delete(id)
+    updateAtlas(cards)
+    if(!cards.length){
+      $('products').textContent=''
+      showMessage(query?'No matching photos':'No photos yet',query?'Try another name, album or date.':'Upload photos to get started.')
+      return
     }
-    const seen = new Set();
-    const nodes = state.photos.map((photo, index) => {
-      seen.add(photo.id);
-      return tile(photo, index);
-    });
-    for (const id of state.tiles.keys()) if (!seen.has(id)) state.tiles.delete(id);
-    gallery.replaceChildren(...nodes);
-    updateGalleryDate();
+    gallery.replaceChildren(grid)
+    track()
   }
-
-  function updateGalleryDate() {
-    if (!state.photos.length || !$('gallery').querySelector('.tile')) return;
-
-    // Rows are in photo order. Locate the first row below the sticky header
-    // without measuring every tile in a large library on each scroll.
-    const headerBottom = $('gallery-date').closest('header').getBoundingClientRect().bottom;
-    let first = 0;
-    let end = state.photos.length;
-    while (first < end) {
-      const mid = first + Math.floor((end - first) / 2);
-      const tile = state.tiles.get(state.photos[mid].id);
-      if (tile.getBoundingClientRect().bottom <= headerBottom) first = mid + 1;
-      else end = mid;
-    }
-
-    const label = $('gallery-date');
-    const photo = state.photos[Math.min(first, state.photos.length - 1)];
-    const day = photo.taken.slice(0, 10);
-    if (label.dateTime !== day) {
-      label.dateTime = day;
-      label.textContent = fmtDate.format(parseTaken(photo.taken));
-    }
-    label.hidden = false;
-  }
-
-  let galleryDateFrame = 0;
-  function scheduleGalleryDate() {
-    if (galleryDateFrame) return;
-    galleryDateFrame = requestAnimationFrame(() => {
-      galleryDateFrame = 0;
-      updateGalleryDate();
-    });
-  }
-
-  window.addEventListener('scroll', scheduleGalleryDate, { passive: true });
-  window.addEventListener('resize', scheduleGalleryDate);
 
   // tile returns the element for a photo, reusing the existing one so loaded
   // images don't flash on every poll.
@@ -275,7 +352,7 @@
         pushed = true;
       }
       show(i);
-      $('v-close').focus();
+
     }
 
     function close(fromPopState) {
@@ -300,21 +377,15 @@
 
     function show(i) {
       if (i < 0 || i >= state.photos.length) return;
+      stage.classList.remove("enlarged");
       index = i;
       const p = state.photos[i];
-      const d = parseTaken(p.taken);
       $('v-name').textContent = p.name;
       $('v-name').dataset.id = p.id; // lets refresh() find it again
-      $('v-meta').textContent = fmtDate.format(d) + ' · ' + fmtTime.format(d) +
-        (p.width ? ' · ' + p.width + ' × ' + p.height : '');
-      $('v-format').textContent = p.format === 'jpeg' ? 'JPEG' : p.format.toUpperCase();
       const dl = $('v-download');
       dl.href = p.original + '?download=1';
       dl.setAttribute('download', p.name);
-      $('v-download-label').textContent = 'Original · ' + fmtSize(p.size);
       dl.setAttribute('aria-label', 'Download original, ' + fmtSize(p.size));
-      $('v-prev').disabled = i === 0;
-      $('v-next').disabled = i === state.photos.length - 1;
       img.alt = p.name;
 
       // One image only: the large one. Until it arrives the stage is empty
@@ -382,8 +453,8 @@
 
     function strip() {
       const box = $('v-strip');
-      const from = Math.max(0, Math.min(index - 3, state.photos.length - 7));
-      const to = Math.min(state.photos.length, from + 7);
+      const from = Math.max(0, Math.min(index - 5, state.photos.length - 10));
+      const to = Math.min(state.photos.length, from + 10);
       const items = [];
       for (let i = from; i < to; i++) {
         const p = state.photos[i];
@@ -399,6 +470,7 @@
         items.push(b);
       }
       box.replaceChildren(...items);
+      items[index-from].focus({preventScroll:true});
     }
 
     // Keep the open photo in view when the list refreshes underneath.
@@ -407,8 +479,6 @@
       const id = $('v-name').dataset.id;
       const i = state.photos.findIndex((p) => p.id === id);
       if (i >= 0 && i !== index) index = i;
-      $('v-prev').disabled = index <= 0;
-      $('v-next').disabled = index >= state.photos.length - 1;
     }
 
     const focusables = () => [...root.querySelectorAll('a[href], button:not(:disabled)')]
@@ -429,15 +499,17 @@
     });
 
     $('v-close').addEventListener('click', () => close());
-    $('v-prev').addEventListener('click', () => show(index - 1));
-    $('v-next').addEventListener('click', () => show(index + 1));
     window.addEventListener('popstate', () => close(true));
 
     // Swipe left/right on the image.
     let sx = 0, sy = 0, tracking = false;
     const stage = $('v-stage');
+    root.addEventListener('click', e => {
+      if (e.target === stage || e.target === root || e.target === $('v-strip')) close();
+      if (e.target === img) stage.classList.toggle('enlarged');
+    });
     stage.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) { tracking = false; return; }
+      if (stage.classList.contains('enlarged') || e.touches.length !== 1) { tracking = false; return; }
       tracking = true;
       sx = e.touches[0].clientX;
       sy = e.touches[0].clientY;
@@ -452,6 +524,329 @@
 
     return { open, close, refresh };
   })();
+
+  // ---------- Upload ----------
+
+  (() => {
+    const card = $('upload-card');
+    const input = $('file-input');
+    let busy = false;
+
+    function send(file, onProgress) {
+      return new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        const form = new FormData();
+        form.append('file', file, file.name);
+        xhr.open('POST', '/api/upload');
+        xhr.responseType = 'json';
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+        xhr.onload = () => {
+          const body = xhr.response || {};
+          if (xhr.status >= 200 && xhr.status < 300) resolve({ ok: true });
+          else if (xhr.status === 413) resolve({ ok: false, error: 'too large' });
+          else if (xhr.status === 415) resolve({ ok: false, error: 'not a supported image' });
+          else resolve({ ok: false, error: body.error || 'failed (' + xhr.status + ')' });
+        };
+        xhr.onerror = () => resolve({ ok: false, error: 'connection lost' });
+        xhr.send(form);
+      });
+    }
+
+    function setProgress(fraction) {
+      const pct = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+      $('uc-fill').style.width = pct + '%';
+      $('uc-bar').setAttribute('aria-valuenow', String(pct));
+    }
+
+    async function run(files) {
+      if (busy || !files.length) return;
+      busy = true;
+      // Show uploads where they land.
+      if (state.album !== ALL && state.album !== 'Uploads') selectAlbum(ALL);
+
+      const total = files.reduce((n, f) => n + f.size, 0) || 1;
+      let done = 0;
+      const failed = [];
+      card.hidden = false;
+      $('uc-dismiss').hidden = true;
+      $('uc-hint').textContent = 'Thumbnails appear as the Pi finishes them. HEIC takes a few seconds each.';
+      setProgress(0);
+
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        $('uc-title').textContent = 'Uploading ' + (i + 1) + ' of ' + files.length;
+        $('uc-file').textContent = f.name + ' · ' + fmtSize(f.size);
+        const res = await send(f, (frac) => setProgress((done + frac * f.size) / total));
+        done += f.size;
+        setProgress(done / total);
+        if (!res.ok) failed.push(f.name + ': ' + res.error);
+        else refresh(); // new photo appears as soon as it is stored
+      }
+
+      busy = false;
+      input.value = '';
+      if (failed.length) {
+        const ok = files.length - failed.length;
+        $('uc-title').textContent = ok + ' of ' + files.length + ' uploaded';
+        $('uc-file').textContent = '';
+        $('uc-hint').textContent = 'Not uploaded — ' + failed.join('; ');
+        $('uc-dismiss').hidden = false;
+      } else {
+        $('uc-title').textContent = 'Uploaded ' + files.length + (files.length === 1 ? ' photo' : ' photos');
+        $('uc-file').textContent = '';
+        setTimeout(() => { if (!busy) card.hidden = true; }, 4000);
+      }
+      refresh();
+    }
+
+    input.addEventListener('change', () => run([...input.files]));
+    $('uc-dismiss').addEventListener('click', () => { card.hidden = true; });
+  })();
+
+// Group a bounded sample by album and month. No location data leaves the device.
+function createAtlas(){
+const dialog=document.querySelector('#atlas'),$=s=>dialog.querySelector(s),canvas=$('canvas'),ctx=canvas.getContext('2d')
+
+const points=[],groups=[],links=[],all=[]
+const left=-1.5,right=1.5,top=-1.05,bottom=1.05
+const place=p=>p.group.name
+const crossAlbum=(a,b)=>a.album!==b.album
+function update(cards){
+ const buckets=new Map()
+ points.length=groups.length=links.length=all.length=0
+ cycle=elapsed=0
+ hover=selected=shown=null
+ $('.inspect').hidden=true
+ const count=Math.min(cards.length,96)
+ for(let i=0;i<count;i++){
+  const card=cards[Math.floor(i*cards.length/count)]
+  const {album,month}=card.dataset
+  const name=album+' · '+month
+  let group=buckets.get(name)
+  if(!group){
+   const n=groups.length, angle=n*2.4+.55, radius=n?Math.min(1,.42+.14*Math.sqrt(n)):0
+   group={name,album,x:Math.cos(angle)*radius,y:Math.sin(angle)*radius*.68,z:0,list:[],color:'#2A92FE'}
+   if(n)links.push([groups[Math.floor((n-1)/2)],group])
+   groups.push(group)
+   buckets.set(name,group)
+  }
+  const j=group.list.length,r=.12+.044*Math.sqrt(j),a=j*2.4+.68
+  const point={group,album,card,img:card.firstChild,color:group.color,
+   x:group.x+Math.cos(a)*r,y:group.y+Math.sin(a)*r,z:Math.sin(i*7)*.13}
+  group.list.push(point)
+  points.push(point)
+  links.push([group,point])
+ }
+ all.push(...groups,...points)
+ $('#stats').textContent=count+' of '+cards.length+' photos'
+ resize()
+}
+let seed=17
+function rand(){seed=seed*16807%2147483647;return seed/2147483647}
+
+let w,h,scale,zoom=1,yaw=0,tilt=0,selected,hover,drag
+// Scale particle density and padding with the current set of projected locations.
+function buildDust(x0,x1,y0,y1){
+ const pad=Math.max(.32,Math.min(x1-x0,y1-y0)*.24)
+ const width=x1-x0+2*pad,height=y1-y0+2*pad
+ return Array.from({length:Math.min(7000,Math.ceil(width*height*255))},()=>{
+  const x=rand()*width,y=rand()*height,z=(rand()*2-1)*Math.min(width,height)*.36
+  const fade=Math.min(1,Math.min(x,width-x,y,height-y)/pad)
+  return {x:x0-pad+x,y:y0-pad+y,z,ink:'rgba(89,109,140,'+((.11+.18*rand())*fade)+')'}
+ })
+}
+const dust=buildDust(left,right,top,bottom)
+const backdrop=document.createElement('canvas'),dots=backdrop.getContext('2d')
+backdrop.className='header-dots'
+backdrop.setAttribute('aria-hidden','true')
+dialog.parentElement.append(backdrop)
+let bw=0,bh=0
+function drawBackdrop(){
+ dots.clearRect(0,0,bw,bh)
+ const count=Math.ceil(bw*bh/340)
+ for(let i=0;i<count;i++){
+  const p=dust[i%dust.length]
+  const x=(p.x*937+i*137.1+panX*.22+p.z*Math.sin(yaw)*46)%bw
+  const y=(p.y*823+i*91.7+panY*.22-p.z*Math.sin(tilt)*46)%bh
+  dots.fillStyle=p.ink
+  dots.fillRect(x<0?x+bw:x,y<0?y+bh:y,1.3,1.3)
+ }
+}
+function project(p){
+ const x=p.x-(left+right)/2,y=p.y-(top+bottom)/2,z=p.z*Math.cos(yaw)-x*Math.sin(yaw)
+ p.u=w/2+scale*zoom*(x*Math.cos(yaw)+p.z*Math.sin(yaw))
+ p.v=h/2+scale*zoom*(y*Math.cos(tilt)-z*Math.sin(tilt))
+}
+const tip=document.createElement('div')
+tip.className='pin-tip'
+tip.innerHTML='<img alt=""><div><span></span><small></small></div>'
+dialog.append(tip)
+let shown,cycle=0,elapsed=0
+function tooltip(p){
+ tip.hidden=!p
+ if(!p)return
+ if(shown!==p){
+  shown=p
+  tip.querySelector('img').hidden=!p.img.src; if(p.img)tip.querySelector('img').src=p.img.src
+  tip.querySelector('span').textContent=p.card.dataset.date
+  tip.querySelector('small').textContent=place(p)
+  if(!still.matches)tip.animate([{opacity:0},{opacity:1}],{duration:280})
+ }
+ const tw=tip.offsetWidth,th=tip.offsetHeight
+ const x=p.u>w/2?p.u-tw-25:p.u+25
+ const y=Math.max(6,Math.min(h-th-6,p.v-th/2))
+ const tx=Math.max(5,Math.min(w-tw-5,x))
+ tip.style.transform='translate('+Math.round(tx)+'px,'+Math.round(y)+'px)'
+ ctx.beginPath();ctx.moveTo(p.u,p.v);ctx.lineTo(p.u>w/2?tx+tw:tx,y+th/2)
+ ctx.strokeStyle='#2A92FE';ctx.stroke()
+ ctx.beginPath();ctx.arc(p.u,p.v,12,0,Math.PI*2);ctx.stroke()
+}
+let panX=0,panY=0
+function draw(){
+ ctx.clearRect(0,0,w,h)
+ all.forEach(project)
+ const compact=!dialog.matches(":modal")
+ const focus=compact?(hover?.list?.[0]||hover||points[cycle]):selected
+ if(compact&&points.length){
+  const target=points[cycle]
+  const smooth=still.matches?1:.13
+  if(!hover&&!drag){
+   panX+=((w/2-target.u)*.68-panX)*smooth
+   panY+=((h/2-target.v)*.85-panY)*smooth
+  }
+  for(const p of all){p.u+=panX;p.v+=panY}
+ }
+ if(compact) drawBackdrop()
+ else for(const p of dust){project(p);ctx.fillStyle=p.ink;ctx.fillRect(p.u,p.v,1.3,1.3)}
+ const visible=p=>p&&p.u>9&&p.u<w-9&&p.v>9&&p.v<h-9
+ for(const [a,b] of links){
+ const bright=a===hover||b===hover||b===focus||a===focus?.group||b===focus?.group
+ ctx.strokeStyle='#2A92FE'
+ ctx.lineWidth=crossAlbum(a,b)?2:bright?1.55:1.1
+ const dx=b.u-a.u,dy=b.v-a.v
+ const bend=Math.min(.22,64/Math.max(1,Math.hypot(dx,dy)))
+ ctx.beginPath()
+ ctx.moveTo(a.u,a.v)
+ if(crossAlbum(a,b))ctx.quadraticCurveTo((a.u+b.u)/2-dy*bend,(a.v+b.v)/2+dx*bend,b.u,b.v)
+ else ctx.lineTo(b.u,b.v)
+ ctx.stroke()
+ }
+ for(const p of all){
+ const big=p===focus||(!compact&&p===hover),r=big?6:p.list?5:3.6
+ ctx.shadowColor=p.color;ctx.shadowBlur=big?10:3
+ ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.u,p.v,r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0
+ ctx.strokeStyle=p.color+'55';ctx.lineWidth=1;ctx.beginPath();ctx.arc(p.u,p.v,r+3,0,Math.PI*2);ctx.stroke()
+ if(p.list){ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(p.u,p.v,2,0,7);ctx.fill()}
+ }
+ if(compact){tooltip(visible(focus)?focus:null);return}
+ ctx.font='11px Menlo,monospace'
+ for(const g of groups){
+ const text=g.name+(' · '+g.list.length),x=g.u>w*.62?g.u-ctx.measureText(text).width-13:g.u+13
+ ctx.fillStyle='#f9f9f8df';ctx.fillRect(x-3,g.v-23,ctx.measureText(text).width+6,16)
+ ctx.fillStyle=g.color;ctx.fillText(text,x,g.v-11)
+ }
+}
+function resize(){
+ if(!dialog.open||!canvas.clientWidth)return
+ w=canvas.clientWidth;h=canvas.clientHeight
+ const d=Math.min(2,devicePixelRatio)
+ if(!dialog.matches(':modal')){
+  bw=backdrop.clientWidth;bh=backdrop.clientHeight
+  backdrop.width=bw*d;backdrop.height=bh*d;dots.setTransform(d,0,0,d,0,0)
+ }
+ canvas.width=w*d;canvas.height=h*d;ctx.setTransform(d,0,0,d,0,0)
+ scale=dialog.matches(':modal')?Math.min((w-100)/(right-left),(h-220)/(bottom-top)):1.65*Math.min((w-32)/(right-left),(h-38)/(bottom-top))
+ draw()
+}
+function choose(p){
+ selected=p?.list?p.list[0]:p
+ $('.inspect').hidden=!selected
+ if(selected){
+ const {img,card}=selected
+ $('.inspect img').hidden=!img.src; if(img) $('.inspect img').src=img.src
+ $('.inspect span').textContent=card.dataset.date
+ $('.inspect small').textContent=place(selected)
+ }
+ draw()
+}
+function hit(e){
+ const r=canvas.getBoundingClientRect()
+ const dist=p=>Math.hypot(p.u-e.clientX+r.left,p.v-e.clientY+r.top)
+ return all.filter(p=>dist(p)<12).sort((a,b)=>dist(a)-dist(b))[0]
+}
+canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,yaw,tilt};canvas.setPointerCapture(e.pointerId)}
+canvas.onpointermove=e=>{
+ if(drag){yaw=drag.yaw+(e.clientX-drag.x)*.006;tilt=drag.tilt-(e.clientY-drag.y)*.006;draw();return}
+ const p=hit(e);if(p!==hover){hover=p;canvas.style.cursor=p?'pointer':'grab';draw()}
+}
+canvas.onpointerup=e=>{drag=null}
+canvas.onclick=e=>{
+ const p=hit(e)
+ choose(p)
+ if(p&&!dialog.matches(':modal'))$('#leave').click()
+}
+canvas.onpointercancel=()=>drag=null
+function magnify(f){zoom=Math.max(.55,Math.min(3,zoom*f));draw()}
+canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.0015))}
+canvas.onkeydown=e=>{
+ if(!points.length)return
+ if(e.key==='+'||e.key==='=')magnify(1.15)
+ if(e.key==='-')magnify(.87)
+ if(!dialog.matches(':modal')&&['ArrowRight','ArrowLeft'].includes(e.key)){cycle=(cycle+(e.key==='ArrowLeft'?-1:1)+points.length)%points.length;elapsed=0;hover=null;draw();return}
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft')choose(points[(points.indexOf(selected)+(e.key==='ArrowLeft'?-1:1)+points.length)%points.length])
+}
+
+$('#restore').onclick=()=>{yaw=tilt=0;zoom=1;hover=null;choose(null)}
+function collapse(){
+ if(dialog.matches(':modal')){dialog.close();dialog.open=true}
+ $('#leave').textContent='Expand';yaw=tilt=phase=0;zoom=1;hover=null;autoplay()
+ resize()
+}
+$('#leave').onclick=()=>{
+ if(dialog.matches(':modal'))return collapse()
+ dialog.close();dialog.showModal();autoplay();yaw=tilt=0;zoom=1;$('#leave').textContent='Close ×';resize();canvas.focus()
+}
+dialog.oncancel=e=>{e.preventDefault();collapse()}
+let inView=false,frame=0,previous=0,phase=0,hold=0
+const still=matchMedia('(prefers-reduced-motion: reduce)')
+function orbit(t){
+ frame=requestAnimationFrame(orbit)
+ if(t-previous<32)return
+ const dt=Math.min(60,t-previous)/1000
+ previous=t
+ if(drag||hover||t<hold)return
+ elapsed+=dt
+ if(points.length&&elapsed>=4){cycle=(cycle+1)%points.length;elapsed=0}
+ const before=phase
+ phase+=dt*.32
+ yaw+=.68*(Math.sin(phase)-Math.sin(before))
+ tilt+=.32*(Math.sin(phase*.8)-Math.sin(before*.8))
+ draw()
+}
+function autoplay(){
+ cancelAnimationFrame(frame)
+ if(inView&&!document.hidden&&!still.matches&&!dialog.matches(':modal'))frame=requestAnimationFrame(orbit)
+}
+for(const type of ['pointermove','pointerdown','wheel','keydown'])canvas.addEventListener(type,()=>{hold=performance.now()+1400},{passive:true})
+canvas.addEventListener('pointerleave',()=>{hover=null;draw()})
+new IntersectionObserver(([entry])=>{inView=entry.isIntersecting;autoplay()}).observe(canvas)
+document.addEventListener('visibilitychange',autoplay)
+still.addEventListener('change',autoplay)
+new ResizeObserver(resize).observe(dialog)
+resize()
+$('.inspect button').onclick=()=>{
+
+ const card=selected.card
+ collapse()
+ card.scrollIntoView({block:'center'})
+ card.focus({preventScroll:true})
+}
+window.addEventListener('resize',resize)
+document.querySelector('nav a[href="#atlas"]').onclick=e=>{
+ e.preventDefault();e.target.closest('nav').classList.remove('open');if(!dialog.matches(':modal'))$('#leave').click()
+}
+return update
+}
 
   // ---------- Start ----------
 
