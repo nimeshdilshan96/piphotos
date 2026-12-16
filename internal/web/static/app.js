@@ -3,7 +3,6 @@
   'use strict';
 
   const ALL = '_all';
-  const mobileLayout = matchMedia('(max-width: 600px)');
   const POLL_PENDING_MS = 3000;  // while any thumbnail is still being made
   const REFRESH_MS = 60000;      // pick up photos copied in over SSH
   const LARGE_RETRY_MS = 500;
@@ -45,21 +44,11 @@
   const fmtDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   const fmtShortDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
   const fmtTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-  const fmtMonth = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
 
   function fmtSize(bytes) {
     if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + ' MB';
     if (bytes >= 1e3) return Math.round(bytes / 1e3) + ' KB';
     return bytes + ' B';
-  }
-
-  function sectionLabel(d, today) {
-    const k = dayKey(d);
-    if (k === dayKey(today)) return 'Today';
-    const y = new Date(today);
-    y.setDate(y.getDate() - 1);
-    if (k === dayKey(y)) return 'Yesterday';
-    return fmtMonth.format(d);
   }
 
   // ---------- Data ----------
@@ -132,19 +121,17 @@
 
   function renderAlbums() {
     const nav = $('albums');
-    nav.replaceChildren(...state.albums.map((a) => {
+    const albums = state.albums.filter((a) => a.key !== ALL && a.key !== 'Unsorted');
+    nav.hidden = albums.length === 0;
+    nav.replaceChildren(...albums.map((a) => {
       const b = el('button', 'pill');
       b.type = 'button';
-      b.dataset.album = a.key;
       b.setAttribute('aria-pressed', String(a.key === state.album));
       b.append(document.createTextNode(a.name));
       const c = el('span', 'count', a.count.toLocaleString());
       c.setAttribute('aria-label', a.count + ' photos');
       b.append(c);
-      b.addEventListener('click', () => {
-        const clearFilter = a.key === state.album && mobileLayout.matches;
-        selectAlbum(clearFilter ? ALL : a.key);
-      });
+      b.addEventListener('click', () => selectAlbum(a.key === state.album ? ALL : a.key));
       return b;
     }));
   }
@@ -171,33 +158,14 @@
     const gallery = $('gallery');
     if (state.photos.length === 0) {
       showMessage('No photos yet', state.album === ALL
-        ? 'Upload some from this device, or copy them into the photos folder on the Pi.'
+        ? 'Copy photos into the photos folder on the Pi.'
         : 'This album is empty.');
       return;
     }
-    const today = new Date();
-    const sections = [];
-    let current = null;
-    state.photos.forEach((p, i) => {
-      const label = sectionLabel(parseTaken(p.taken), today);
-      if (!current || current.label !== label) {
-        current = { label, items: [] };
-        sections.push(current);
-      }
-      current.items.push([p, i]);
-    });
-
     const seen = new Set();
-    const nodes = sections.map((s) => {
-      const sec = el('section', 'section');
-      const h = el('h2', 'section-label', s.label);
-      const grid = el('div', 'grid');
-      for (const [p, i] of s.items) {
-        grid.append(tile(p, i));
-        seen.add(p.id);
-      }
-      sec.append(h, grid);
-      return sec;
+    const nodes = state.photos.map((photo, index) => {
+      seen.add(photo.id);
+      return tile(photo, index);
     });
     for (const id of state.tiles.keys()) if (!seen.has(id)) state.tiles.delete(id);
     gallery.replaceChildren(...nodes);
@@ -205,7 +173,7 @@
   }
 
   function updateGalleryDate() {
-    if (!mobileLayout.matches || !state.photos.length) return;
+    if (!state.photos.length || !$('gallery').querySelector('.tile')) return;
 
     // Rows are in photo order. Locate the first row below the sticky header
     // without measuring every tile in a large library on each scroll.
@@ -231,7 +199,7 @@
 
   let galleryDateFrame = 0;
   function scheduleGalleryDate() {
-    if (!mobileLayout.matches || galleryDateFrame) return;
+    if (galleryDateFrame) return;
     galleryDateFrame = requestAnimationFrame(() => {
       galleryDateFrame = 0;
       updateGalleryDate();
@@ -483,84 +451,6 @@
     }, { passive: true });
 
     return { open, close, refresh };
-  })();
-
-  // ---------- Upload ----------
-
-  (() => {
-    const card = $('upload-card');
-    const input = $('file-input');
-    let busy = false;
-
-    function send(file, onProgress) {
-      return new Promise((resolve) => {
-        const xhr = new XMLHttpRequest();
-        const form = new FormData();
-        form.append('file', file, file.name);
-        xhr.open('POST', '/api/upload');
-        xhr.responseType = 'json';
-        xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-        xhr.onload = () => {
-          const body = xhr.response || {};
-          if (xhr.status >= 200 && xhr.status < 300) resolve({ ok: true });
-          else if (xhr.status === 413) resolve({ ok: false, error: 'too large' });
-          else if (xhr.status === 415) resolve({ ok: false, error: 'not a supported image' });
-          else resolve({ ok: false, error: body.error || 'failed (' + xhr.status + ')' });
-        };
-        xhr.onerror = () => resolve({ ok: false, error: 'connection lost' });
-        xhr.send(form);
-      });
-    }
-
-    function setProgress(fraction) {
-      const pct = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
-      $('uc-fill').style.width = pct + '%';
-      $('uc-bar').setAttribute('aria-valuenow', String(pct));
-    }
-
-    async function run(files) {
-      if (busy || !files.length) return;
-      busy = true;
-      // Show uploads where they land.
-      if (state.album !== ALL && state.album !== 'Uploads') selectAlbum(ALL);
-
-      const total = files.reduce((n, f) => n + f.size, 0) || 1;
-      let done = 0;
-      const failed = [];
-      card.hidden = false;
-      $('uc-dismiss').hidden = true;
-      $('uc-hint').textContent = 'Thumbnails appear as the Pi finishes them. HEIC takes a few seconds each.';
-      setProgress(0);
-
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        $('uc-title').textContent = 'Uploading ' + (i + 1) + ' of ' + files.length;
-        $('uc-file').textContent = f.name + ' · ' + fmtSize(f.size);
-        const res = await send(f, (frac) => setProgress((done + frac * f.size) / total));
-        done += f.size;
-        setProgress(done / total);
-        if (!res.ok) failed.push(f.name + ': ' + res.error);
-        else refresh(); // new photo appears as soon as it is stored
-      }
-
-      busy = false;
-      input.value = '';
-      if (failed.length) {
-        const ok = files.length - failed.length;
-        $('uc-title').textContent = ok + ' of ' + files.length + ' uploaded';
-        $('uc-file').textContent = '';
-        $('uc-hint').textContent = 'Not uploaded — ' + failed.join('; ');
-        $('uc-dismiss').hidden = false;
-      } else {
-        $('uc-title').textContent = 'Uploaded ' + files.length + (files.length === 1 ? ' photo' : ' photos');
-        $('uc-file').textContent = '';
-        setTimeout(() => { if (!busy) card.hidden = true; }, 4000);
-      }
-      refresh();
-    }
-
-    input.addEventListener('change', () => run([...input.files]));
-    $('uc-dismiss').addEventListener('click', () => { card.hidden = true; });
   })();
 
   // ---------- Start ----------
