@@ -29,6 +29,10 @@
       </label></div><p id="backup" hidden></p>
 <label>Photos per row<select id="columns"><option>3</option><option>4</option><option selected>6</option><option>8</option></select></label>
 <label>Date order<select id="order"><option>Newest first</option><option>Oldest first</option></select></label>
+<details id="processing">
+  <summary>Background jobs <span id="processing-phase" role="status">Checking…</span></summary>
+  <div id="processing-info"></div>
+</details>
 </div>
 <main><div class="hero"><div><div class="row"><b><span id="collection">LIBRARY</span></b><span id="total"></span></div><section><h1><span>PiPhotos</span></h1></section>
 <div class="actions"><input type="search" class="search-pill" placeholder="Search photos" aria-label="Search photos"><button id="pip" aria-label="Pip, your photo companion" title="Say hello to Pip">

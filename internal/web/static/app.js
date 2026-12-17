@@ -136,6 +136,101 @@
     } catch (_) { /* label stays hidden */ }
   }
 
+  // Background jobs are read-only on the LAN. Poll only while Settings is open.
+  const preferences = $('preferences');
+  const jobNames = {
+    metadata: 'Photo metadata', exif: 'Photo metadata', preview: 'Previews',
+    location: 'Locations', places: 'Locations', geocode: 'Locations',
+    duplicates: 'Duplicate checks', hash: 'File hashes', fingerprint: 'Fingerprints',
+    tags: 'Photo tags', faces: 'Faces', maintenance: 'Maintenance', backup: 'State backup',
+  };
+  const phases = { disabled: 'Off', daytime: 'Daytime', overnight: 'Overnight', manual: 'Manual run',
+    maintenance: 'Maintenance', paused: 'Paused' };
+  const jobTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+  const jobDate = value => {
+    const d = new Date(value);
+    return value && Number.isFinite(d.getTime()) ? fmtShortDate.format(d) + ', ' + jobTime.format(d) : 'Pending';
+  };
+
+  function showProcessing(status) {
+    const phase = $('processing-phase');
+    const info = $('processing-info');
+    info.replaceChildren();
+    phase.dataset.state = status?.degraded ? 'paused' : status?.phase || '';
+    if (!status || status.degraded || !status.enabled) {
+      phase.textContent = !status ? 'Unavailable' : status.degraded ? 'Needs attention' : 'Off';
+      info.append(el('p', null, !status ? 'Could not load background job status.' :
+        status.degraded ? 'Check the worker configuration and storage on the Pi.' :
+        'Background processing is disabled on this server.'));
+      return;
+    }
+    phase.textContent = phases[status.phase] || 'Active';
+    if (status.pauseReason) info.append(el('p', null, status.pauseReason.replace(/[_-]/g, ' ')));
+    const stats = el('dl');
+    function row(name, value) {
+      const pair = el('div');
+      pair.append(el('dt', null, name), el('dd', null, value));
+      stats.append(pair);
+    }
+    if (status.windowStart && status.windowEnd) {
+      row('Night window', jobTime.format(new Date(status.windowStart)) + ' – ' +
+        jobTime.format(new Date(status.windowEnd)));
+    }
+    row('Last scan', jobDate(status.lastSuccessfulScan));
+    row('Indexed photos', status.activePhotos.toLocaleString());
+    row('Jobs in last hour', status.processedLastHour.toLocaleString());
+    if (status.oldestPendingAt) {
+      const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(status.oldestPendingAt)) / 60000));
+      row('Oldest waiting job', minutes < 1 ? 'Just queued' :
+        minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min');
+    }
+    if (status.lastRun) {
+      const run = status.lastRun;
+      row(run.date, run.completed + ' completed · ' + run.failed + ' failed');
+    }
+    row('State backup', status.backupConfigured ? jobDate(status.backupAt) : 'Not configured');
+    for (const disk of status.storage || []) {
+      const gb = bytes => (bytes / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 });
+      row(disk.volume + ' space', gb(disk.freeBytes) + ' of ' + gb(disk.totalBytes) + ' GB free');
+    }
+    info.append(stats);
+    const groups = new Map();
+    for (const { type, status: state, count } of status.jobs || []) {
+      if (!groups.has(type)) groups.set(type, []);
+      groups.get(type).push(count.toLocaleString() + ' ' + state.replaceAll('_', ' '));
+    }
+    if (!groups.size) {
+      info.append(el('p', null, 'No jobs recorded yet.'));
+      return;
+    }
+    const list = el('ul');
+    for (const [type, counts] of groups) {
+      const item = el('li', null, jobNames[type] || type.replaceAll('_', ' '));
+      item.append(el('span', null, counts.join(' · ')));
+      list.append(item);
+    }
+    info.append(list);
+  }
+
+  let processingTimer, processingRequest;
+  async function pollProcessing() {
+    clearTimeout(processingTimer);
+    processingRequest?.abort();
+    if (document.hidden || !preferences.matches(':popover-open')) return;
+    const request = processingRequest = new AbortController();
+    try {
+      const res = await fetch('/api/processing/status', { cache: 'no-store', signal: request.signal });
+      if (!res.ok) throw new Error('Status unavailable');
+      const status = await res.json();
+      if (!request.signal.aborted) showProcessing(status);
+    } catch {
+      if (!request.signal.aborted) showProcessing(null);
+    }
+    if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
+  }
+  preferences.addEventListener('toggle', pollProcessing);
+  document.addEventListener('visibilitychange', pollProcessing);
+
   // ---------- Albums ----------
 
   function renderAlbums() {

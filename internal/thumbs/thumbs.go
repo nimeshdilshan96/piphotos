@@ -120,14 +120,17 @@ type Service struct {
 	workers int
 	logf    func(string, ...any)
 
-	mu       sync.Mutex
-	cond     *sync.Cond
-	high     []job // on-demand requests
-	low      []job // background pre-generation
-	inflight map[string]bool
-	waiters  map[string][]chan struct{} // job key -> closed when the job finishes
-	known    map[string]string          // cache file -> stamp it was verified to hold
-	closed   bool
+	mu            sync.Mutex
+	cond          *sync.Cond
+	high          []job           // on-demand requests
+	low           []job           // background pre-generation
+	inflight      map[string]bool // true while a decode is running
+	foreground    int             // number of running high-priority requests
+	mediaRequests int
+	quietUntil    time.Time
+	waiters       map[string][]chan struct{} // job key -> closed when the job finishes
+	known         map[string]string          // cache file -> stamp it was verified to hold
+	closed        bool
 }
 
 // New creates the cache folders. Call Start to run the workers.
@@ -312,14 +315,15 @@ func (s *Service) Pending() int {
 	return len(s.high) + len(s.low) + len(s.inflight)
 }
 
-func (s *Service) next() (job, bool) {
+func (s *Service) next() (job, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for {
 		if s.closed {
-			return job{}, false
+			return job{}, false, false
 		}
 		var j job
+		high := len(s.high) > 0
 		switch {
 		case len(s.high) > 0:
 			// Newest request first: the user is looking at it now.
@@ -336,25 +340,31 @@ func (s *Service) next() (job, bool) {
 			continue
 		}
 		s.inflight[j.key()] = true
-		return j, true
+		if high {
+			s.foreground++
+		}
+		return j, high, true
 	}
 }
 
 func (s *Service) worker() {
 	for {
-		j, ok := s.next()
+		j, high, ok := s.next()
 		if !ok {
 			return
 		}
 		if !s.Ready(j.photo, j.size) {
 			start := time.Now()
 			if err := s.Generate(j.photo, j.size); err != nil {
-				s.logf("thumbs: %s %s: %v", j.size, j.photo.Path, err)
+				s.logf("thumbs: %s generation failed", j.size)
 			} else {
-				s.logf("thumbs: %s %s in %v", j.size, j.photo.Path, time.Since(start).Round(time.Millisecond))
+				s.logf("thumbs: %s generated in %v", j.size, time.Since(start).Round(time.Millisecond))
 			}
 		}
 		s.mu.Lock()
+		if high {
+			s.foreground--
+		}
 		delete(s.inflight, j.key())
 		for _, ch := range s.waiters[j.key()] {
 			close(ch)
@@ -492,12 +502,12 @@ func (s *Service) write(p *library.Photo, size Size, img image.Image, icc []byte
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
-	s.mu.Lock()
 	s.known[path] = stamp
-	s.mu.Unlock()
 	return nil
 }
 

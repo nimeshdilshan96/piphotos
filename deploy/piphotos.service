@@ -12,6 +12,7 @@ Group=piphotos
 # `make deploy` never touches.
 Environment=PIPHOTOS_DIR=/var/lib/piphotos/photos
 Environment=PIPHOTOS_CACHE=/var/lib/piphotos/cache
+Environment=PIPHOTOS_STATE=/var/lib/piphotos/state
 Environment=PIPHOTOS_ADDR=:8080
 Environment=PIPHOTOS_MAX_UPLOAD_MB=50
 Environment=PIPHOTOS_WORKERS=1

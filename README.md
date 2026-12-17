@@ -2,7 +2,7 @@
 
 A small photo server for a Raspberry Pi with 1 GB of RAM. Anyone on the home network can open a web page, browse every photo in a folder as a thumbnail grid, view a photo full-size and upload new photos from a phone or laptop.
 
-It is one static Go binary, about 8 MB. There is no database, no Docker and no ML. Idle memory is around 16 MB. Thumbnailing a 12 MP photo peaks at roughly 50 MB for a JPEG and 110 MB for a HEIC. These figures were measured on a Mac; check them on the Pi with `systemctl status piphotos`.
+PiPhotos ships as one static Go binary. The gallery runs with an in-memory index by default. The optional [processing service](#library-processing) keeps its state in an embedded SQLite database.
 
 - Subfolders of the photos folder are albums. Files sitting directly in it go in **Unsorted**. Uploads go to `Uploads/YYYY/MM/`.
 - Formats: JPEG, PNG, GIF, WebP and HEIC/HEIF (iPhone). The format is detected from the file contents, not the extension.
@@ -69,7 +69,35 @@ sudo systemctl restart piphotos
 
 The service file sets the Pi defaults: photos in `/var/lib/piphotos/photos`, cache in `/var/lib/piphotos/cache`.
 
+## Library processing
+
+Read the [worker architecture](specs/library-processing/architecture.md) for the data flow, job triggers, recovery rules and operator controls. The [Raspberry Pi pilot](specs/library-processing/07-pi-pilot.md) covers the 100-photo test and remaining rollout checks.
+
+Set `PIPHOTOS_PROCESSING=true` to enable the durable index and single background worker. Keep the state directory on a local filesystem with mode `0700` and ownership by the PiPhotos service account. Use a fresh state directory when pointing an installation at a different library.
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `PIPHOTOS_PROCESSING` | `false` | Enable the durable index and queue. |
+| `PIPHOTOS_STATE` | `/var/lib/piphotos/state` | Private directory for SQLite and its journal files. Use a directory separate from the originals and thumbnails. |
+| `PIPHOTOS_TIME_ZONE` | System local zone | IANA time zone for the worker schedule, such as `Europe/Oslo`. |
+| `PIPHOTOS_PROCESSING_WINDOW` | `01:00-05:00` | Local times for nightly work. The last 15 minutes of the default window are reserved for maintenance. |
+| `PIPHOTOS_STATE_BACKUP` | Unset | Existing private directory for `library-backup.db`. This backup covers processing state. |
+| `PIPHOTOS_SOURCE_MOUNT` | Unset | Exact Linux mount point containing the originals, such as `/mnt/photos`. Set this for removable sources. |
+| `PIPHOTOS_MISSING_GRACE_DAYS` | `30` | Retain confirmed missing records for this many days. Records with user corrections are retained. |
+| `PIPHOTOS_PLACES`, `PIPHOTOS_PLACES_SHA256` | Unset | Local JSON dataset and its SHA-256 digest. |
+| `PIPHOTOS_PLACE_RADIUS_KM` | `25` | Maximum distance to a matching city within the photo's country. |
+| `PIPHOTOS_TAG_PROVIDER`, `PIPHOTOS_TAG_PROVIDER_SHA256`, `PIPHOTOS_TAG_MODEL`, `PIPHOTOS_TAG_MODEL_SHA256`, `PIPHOTOS_TAG_MODEL_VERSION` | Unset | Opt in to a pinned local tag provider. See the [provider contract](specs/library-processing/06-worker-implementation.md). |
+
+Uploads appear in the gallery before durable jobs finish. Files copied directly to storage appear on the next scan. The processing index waits for two observations of an unchanged file stamp before registering a newly discovered file. A file move can retain its original database identity when a previously computed digest uniquely identifies a missing record. Duplicate results are candidates. PiPhotos never modifies an original during processing.
+
+Use Settings to see worker progress or read `GET /api/processing/status`. Owner controls are local files in the private state directory. Create `pause` to pause background work and remove it to resume. Create an empty `retry` file to retry failed jobs or `run-now` to request up to 15 minutes of work. The service consumes the latter two files. Resource limits also apply to manual runs.
+
+Place lookup uses only the configured local dataset. Prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB. No dataset is bundled. Tags and precise photo locations stay inside private state. Face processing requires a future authenticated owner interface.
+
+To restore processing state, stop the service and keep the existing state directory as a recovery copy. Create an empty private state directory and install a verified snapshot as `library.db` with mode `0600` and ownership by the service account. Restart against the same source library. Keep original-photo backups separately.
+
 ## Photos on a USB drive
+
 
 An SD card wears out and is small, so a USB drive is a better home for the originals. Desktop Raspberry Pi OS automounts drives under `/media/<user>/<label>`, but only after someone logs in to the desktop, and only for that user. On a headless server, mount the drive at boot instead:
 
@@ -150,7 +178,7 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 ## How it behaves
 
 - **Scanning.** The whole folder is walked at start-up and every 5 minutes. Unchanged files are not re-read. An upload is indexed immediately. Hidden files and folders (`.name`) are skipped, as are Synology `@eaDir` folders, and the cache folder if it is inside the photos folder.
-- **Thumbnails.** Two sizes: 320 px (grid) and 1600 px (viewer), long edge, JPEG quality 80. They are made on first request by a bounded worker pool and cached permanently. Each cache file records the original's size and mtime, so editing a photo regenerates its thumbnails. While a thumbnail is being made the server answers at once with a placeholder (or the previous thumbnail). The grid shows a spinner and polls until it is ready.
+- **Thumbnails.** Grid JPEGs target 400 px on the short edge with a 1200 px long-edge cap at quality 85. Viewer JPEGs fit within 1600 px at quality 80. The service never upscales. A bounded pool handles on-demand requests and optional background grid generation. Stamps track the source size, modification time and preview version. During generation the gallery can show a placeholder or previous preview. With processing enabled, maintenance removes matching previews for confirmed missing sources after the grace period.
 - **Uploads.** Each file is streamed to a temp file next to its destination and checked to be a real image (by content). It is then renamed into place, so a power cut can't leave a half-written photo. Name collisions get `-1`, `-2`, …
 - **Shutdown.** SIGTERM finishes in-flight requests for up to 5 s.
 - **Logs.** One line per request (method, path, status, duration) goes to stdout, which lands in the journal.
@@ -162,11 +190,12 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 | GET | `/` | Web app |
 | GET | `/api/albums` | `[{key, name, count, cover}]`. The first entry is "All photos", with key `_all`. |
 | GET | `/api/albums/{album}` | `{album, photos: [{id, name, album, taken, width, height, size, format, thumb, large, original, thumbReady}]}`, newest first. |
-| GET | `/api/photos/{id}/thumb` | 320 px JPEG. `Cache-Control: immutable` when `?v=` matches. |
+| GET | `/api/photos/{id}/thumb` | Grid JPEG. `Cache-Control: immutable` when `?v=` matches. |
 | GET | `/api/photos/{id}/large` | 1600 px JPEG |
 | GET | `/api/photos/{id}/original` | Original file. Add `?download=1` for `Content-Disposition: attachment`. |
 | POST | `/api/upload` | `multipart/form-data`, one or more files. Returns `201 {ids: [...]}`. Errors: `413` too large, `415` not an image. |
 | GET | `/api/status` | `{photos, lastBackup}` |
+| GET | `/api/processing/status` | Read-only worker phase, pause reason, scan time, job counts, storage and backup status. |
 | GET | `/healthz` | `ok` |
 
 A photo `id` is the base64url encoding of its path relative to the photos folder. Ids that decode to an absolute path or contain `..` are rejected with 400. Only indexed files are ever served, and symlinks that resolve outside the photos folder are ignored.

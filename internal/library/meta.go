@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gen2brain/h265/heic"
-	"github.com/rwcarlsen/goexif/exif"
 	"golang.org/x/image/webp"
 )
 
@@ -150,6 +149,7 @@ type meta struct {
 	format        Format
 	width, height int
 	taken         time.Time // zero when the file has no usable date
+	details       Metadata
 }
 
 const exifLayout = "2006:01:02 15:04:05"
@@ -175,6 +175,7 @@ func readMeta(path string) (meta, error) {
 	}
 	m.format = format
 
+	m.details = Metadata{GPSState: "unsupported", TimeSource: "mtime"}
 	var cfg image.Config
 	rewind := func() error { _, err := f.Seek(0, io.SeekStart); return err }
 	if err := rewind(); err != nil {
@@ -188,12 +189,8 @@ func readMeta(path string) (meta, error) {
 			if err := rewind(); err != nil {
 				return m, err
 			}
-			if x, xerr := exif.Decode(f); xerr == nil {
-				if t, terr := x.DateTime(); terr == nil {
-					m.taken = t
-				}
-				orientation = exifOrientation(x)
-			}
+			raw, xerr := jpegExif(f)
+			orientation = m.applyExif(raw, xerr)
 		}
 	case HEIC:
 		cfg, err = heic.DecodeConfig(f)
@@ -201,16 +198,13 @@ func readMeta(path string) (meta, error) {
 			if err := rewind(); err != nil {
 				return m, err
 			}
-			if x, xerr := heic.DecodeExif(f); xerr == nil {
-				if t, terr := time.ParseInLocation(exifLayout, strings.TrimSpace(x.DateTimeOriginal), time.Local); terr == nil {
-					m.taken = t
-				}
-				// DecodeConfig reports the stored size; the irot box that
-				// rotates it on decode mirrors the EXIF orientation, so use
-				// that to report display dimensions. Pixels are never
-				// transformed from this value.
-				orientation = x.Orientation
+			raw, xerr := heic.RawExif(f)
+			if errors.Is(xerr, heic.ErrNoExif) {
+				xerr = errNoExif
 			}
+			// HEIC rotate operations mirror the EXIF orientation. Apply
+			// it to the dimensions only. The decoder rotates the pixels.
+			orientation = m.applyExif(raw, xerr)
 		}
 	case PNG:
 		cfg, err = png.DecodeConfig(f)
@@ -229,26 +223,12 @@ func readMeta(path string) (meta, error) {
 	return m, nil
 }
 
-func exifOrientation(x *exif.Exif) int {
-	tag, err := x.Get(exif.Orientation)
-	if err != nil {
-		return 1
-	}
-	v, err := tag.Int(0)
-	if err != nil || v < 1 || v > 8 {
-		return 1
-	}
-	return v
-}
-
 // JPEGOrientation reads the EXIF orientation (1–8) of a JPEG stream, or 1
 // when there is none.
 func JPEGOrientation(r io.Reader) int {
-	x, err := exif.Decode(r)
-	if err != nil {
-		return 1
-	}
-	return exifOrientation(x)
+	raw, err := jpegExif(r)
+	var m meta
+	return m.applyExif(raw, err)
 }
 
 var errUnsupported = errors.New("unsupported image format")
