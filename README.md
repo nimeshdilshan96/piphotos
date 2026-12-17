@@ -84,7 +84,7 @@ Set `PIPHOTOS_PROCESSING=true` to enable the durable index and single background
 | `PIPHOTOS_STATE_BACKUP` | Unset | Existing private directory for `library-backup.db`. This backup covers processing state. |
 | `PIPHOTOS_SOURCE_MOUNT` | Unset | Exact Linux mount point containing the originals, such as `/mnt/photos`. Set this for removable sources. |
 | `PIPHOTOS_MISSING_GRACE_DAYS` | `30` | Retain confirmed missing records for this many days. Records with user corrections are retained. |
-| `PIPHOTOS_PLACES`, `PIPHOTOS_PLACES_SHA256` | Unset | Local JSON dataset and its SHA-256 digest. |
+| `PIPHOTOS_PLACES`, `PIPHOTOS_PLACES_SHA256` | Unset | Optional override for the bundled dataset. Set both the JSON file path and its SHA-256 digest. |
 | `PIPHOTOS_PLACE_RADIUS_KM` | `25` | Maximum distance to a matching city within the photo's country. |
 | `PIPHOTOS_TAG_PROVIDER`, `PIPHOTOS_TAG_PROVIDER_SHA256`, `PIPHOTOS_TAG_MODEL`, `PIPHOTOS_TAG_MODEL_SHA256`, `PIPHOTOS_TAG_MODEL_VERSION` | Unset | Opt in to a pinned local tag provider. See the [provider contract](specs/library-processing/06-worker-implementation.md). |
 
@@ -92,7 +92,9 @@ Uploads appear in the gallery before durable jobs finish. Files copied directly 
 
 Use Settings to see worker progress or read `GET /api/processing/status`. Owner controls are local files in the private state directory. Create `pause` to pause background work and remove it to resume. Create an empty `retry` file to retry failed jobs or `run-now` to request up to 15 minutes of work. The service consumes the latter two files. Resource limits also apply to manual runs.
 
-Place lookup uses only the configured local dataset. Prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB. No dataset is bundled. Tags and precise photo locations stay inside private state. Face processing requires a future authenticated owner interface.
+With processing enabled, the app automatically uses the [bundled offline places](internal/processing/data/README.md). No separate geographic download or configuration is required. After an upgrade, the next scan requeues eligible blocked location jobs for the nightly window. Lookups stay on the device. Invalid overrides fail closed.
+
+For a custom dataset, prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB. Tags and precise photo locations stay inside private state. Face processing requires a future authenticated owner interface.
 
 To restore processing state, stop the service and keep the existing state directory as a recovery copy. Create an empty private state directory and install a verified snapshot as `library.db` with mode `0600` and ownership by the service account. Restart against the same source library. Keep original-photo backups separately.
 

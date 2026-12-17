@@ -42,10 +42,10 @@ The [job handlers](../../internal/processing/jobs.go) implement four durable job
 | --- | --- | --- |
 | `preview` | Small preview generation enabled (`PIPHOTOS_PREGEN=true`), daytime or overnight outside maintenance | Versioned sRGB grid JPEG. Viewer images are requested on demand. |
 | `duplicates` | Overnight. Equal-size candidates trigger exact checks. Small preview generation also enables perceptual checks. | SHA-256 confirms identical content. Perceptual checks compare up to 2,048 other fingerprints and keep up to 32 matches within six bit differences. Candidates never cause file deletion. |
-| `places` | Valid GPS, overnight. A missing dataset blocks only this stage. | Offline country lookup and nearest eligible city, normally within 25 km. A city match is approximate. No dataset ships with the app. |
+| `places` | Valid GPS, overnight. Uses the [embedded dataset](../../internal/processing/data/README.md) by default. | Offline country lookup and nearest eligible city, normally within 25 km. A city match is approximate. Custom files require a matching checksum. |
 | `tags` | Overnight, opt-in. A fully unconfigured installation creates no tag jobs. | A pinned local classifier reads a bounded preview and returns up to five retained suggestions. No model ships with the app. See the [provider contract](06-worker-implementation.md#optional-tag-provider-contract). |
 
-For example, an evening upload with valid GPS and a unique file size can receive a preview immediately. With default preview generation, the next nightly window can compute its perceptual fingerprint. Without a places dataset, the location job stays blocked. With tagging unconfigured, there is no tag job to wait for.
+For example, an evening upload with valid GPS and a unique file size can receive a preview immediately. With default preview generation, the next nightly window can compute its perceptual fingerprint. The location job uses the bundled snapshot unless overridden. With tagging unconfigured, there is no tag job to wait for.
 
 **Feature boundaries.** The [private graph views](../../internal/processing/graph.go) aggregate place counts and transitions. Unknown stops, ambiguous capture times and gaps over 30 days break links. The animated header still uses album and month data. Public place filtering, tag and duplicate review, and People remain future work. Face detection, embeddings and recognition have no worker or activation switch. The [People spec](04-tags-and-people.md) requires authentication and explicit opt-in.
 
@@ -79,7 +79,7 @@ The [queue](../../internal/processing/queue.go) keys each job by type, photo ID,
 - **Queued → running.** A claim assigns a token and a 60-second lease. The worker renews it every 20 seconds. An expired claim becomes eligible again. A late worker cannot commit against a replaced revision or another worker's token.
 - **Running → completed.** The worker rechecks source identity and the file stamp. A crash may repeat computation before a commit. Successful results survive a restart.
 - **Running → retry or failed.** A deferral waits 15 seconds without consuming a failure attempt. Transient errors retry after 5 minutes, 30 minutes and 2 hours, subject to eligibility. A further failure surfaces as failed.
-- **Blocked.** Supply the missing dataset or repair provider configuration, then restart and allow reconciliation. Other eligible jobs continue.
+- **Blocked.** Remove or correct an invalid dataset override or repair provider configuration, then restart and allow reconciliation. Other eligible jobs continue.
 
 A complete scan can mark absent files missing. An incomplete scan cannot establish deletion. A unique previously computed digest can reconnect a moved file to a missing record. Otherwise a move may create a new identity. After the default 30-day grace period, [maintenance](../../internal/processing/maintenance.go) removes eligible missing records while retaining records with manual decisions. [Preview expiry](../../internal/thumbs/prune.go) checks the source is still absent and only removes matching stamped derivatives.
 

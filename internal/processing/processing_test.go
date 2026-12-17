@@ -287,3 +287,38 @@ func TestUnambiguousDigestRetainsIdentityOnMove(t *testing.T) {
 		t.Fatal("manual annotation missing")
 	}
 }
+
+func TestBundledPlacesResumeBlockedJob(t *testing.T) {
+	s, root := testIndex(t)
+	p := makePhoto(t, s, root, "example.jpg", testutil.JPEG(t, testutil.Landscape(32, 16), 0, ""))
+	p.Metadata = library.Metadata{GPSState: "valid", Latitude: 59.9139, Longitude: 10.7522, TimeSource: "mtime"}
+	now := time.Now()
+	scan := func(i int) { runSnapshot(t, s, []*library.Photo{p}, now.Add(time.Duration(i)*time.Second), true) }
+	scan(0)
+	scan(1)
+	if queryCount(t, s, "SELECT count(*) FROM jobs WHERE type='places' AND status='blocked'") != 1 {
+		t.Fatal("expected unconfigured legacy job")
+	}
+	idx, err := openPlaces(Config{PlaceRadiusKM: 25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.places = idx
+	scan(2)
+	ctx := t.Context()
+	at := now.Add(time.Minute)
+	j, err := s.claim(ctx, at, true)
+	if err != nil || j == nil || j.kind != "places" {
+		t.Fatalf("place job missing: %v", err)
+	}
+	if err = s.finish(ctx, j, at, s.execute(ctx, j)); err != nil {
+		t.Fatal(err)
+	}
+	scan(3)
+	if queryCount(t, s, "SELECT count(*) FROM jobs") != 1 || queryCount(t, s, "SELECT count(*) FROM jobs WHERE status='completed'") != 1 {
+		t.Fatal("duplicate or unfinished place job")
+	}
+	if queryCount(t, s, "SELECT count(*) FROM places WHERE label='Oslo' AND country='NO'") != 1 {
+		t.Fatal("city not persisted")
+	}
+}
