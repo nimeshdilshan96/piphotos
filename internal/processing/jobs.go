@@ -11,6 +11,7 @@ import (
 	"math/bits"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"piphotos/internal/library"
@@ -46,7 +47,7 @@ func (s *Service) execute(ctx context.Context, j *work) result {
 		return result{apply: func(ctx context.Context, tx *sql.Tx) error {
 			var id any
 			if p.id != "" {
-				if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO places VALUES(?,?,?,?,?,?,?)", j.version, p.id, p.country, p.label, p.lat, p.lon, p.method); err != nil {
+				if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO places VALUES(?,?,?,?,?,?,?)", j.version, p.id, p.country, p.label, p.lat, p.lon, strings.TrimPrefix(p.method, "coastal_")); err != nil {
 					return err
 				}
 				id = p.id

@@ -107,7 +107,7 @@ func openPlaces(cfg Config) (*placeIndex, error) {
 		return nil, errors.New("dataset_size")
 	}
 	index := &placeIndex{
-		version: fmt.Sprintf("%s:%x:%.6g", d.Version, check, cfg.PlaceRadiusKM), radius: cfg.PlaceRadiusKM,
+		version: fmt.Sprintf("land2-v1:%s:%x:%.6g", d.Version, check, cfg.PlaceRadiusKM), radius: cfg.PlaceRadiusKM,
 		countries: map[cell][]polygon{}, cities: map[string]map[cell][]city{},
 		names: map[string]string{},
 	}
@@ -218,8 +218,22 @@ func (idx *placeIndex) resolve(lat, lon float64) placeResult {
 		}
 	}
 	if c == nil {
-		return placeResult{method: "unknown"}
+		nearest, ambiguous := idx.nearestLand(p)
+		if ambiguous {
+			return placeResult{method: "ambiguous"}
+		}
+		if nearest == nil {
+			return placeResult{method: "unknown"}
+		}
+		result := idx.labelFor(p, nearest)
+		result.method = "coastal_" + result.method
+		return result
 	}
+	return idx.labelFor(p, c)
+}
+
+func (idx *placeIndex) labelFor(p point, c *country) placeResult {
+	lat := p[1]
 	bestDistance, second := math.Inf(1), math.Inf(1)
 	var best city
 	spanLat := idx.radius / 110
@@ -254,4 +268,54 @@ func distance(a, b point) float64 {
 	x, y := math.Sin(dLat/2), math.Sin(dLon/2)
 	h := x*x + math.Cos(a[1]*toRad)*math.Cos(b[1]*toRad)*y*y
 	return 2 * 6371 * math.Asin(math.Sqrt(min(1, h)))
+}
+
+// nearestLand measures short distances in a local tangent plane. Check adjacent
+// grid cells too, including across the date line. Skip polar distortion.
+func (idx *placeIndex) nearestLand(p point) (*country, bool) {
+	const limit = 2.0
+	const margin = 0.25
+	if math.Abs(p[1]) > 89 {
+		return nil, false
+	}
+	const km = 6371 * math.Pi / 180
+	scale := km * math.Cos(p[1]*math.Pi/180)
+	origin := cellFor(p)
+	distances := map[*country]float64{}
+	for x := origin.x - 1; x <= origin.x+1; x++ {
+		for y := origin.y - 1; y <= origin.y+1; y++ {
+			for _, poly := range idx.countries[cell{(x + 180) % 180, y}] {
+				ring := poly.rings[0]
+				for i := 1; i < len(ring); i++ {
+					a, b := ring[i-1], ring[i]
+					if min(a[1], b[1])-p[1] > (limit+margin)/km || p[1]-max(a[1], b[1]) > (limit+margin)/km {
+						continue
+					}
+					ax, ay := math.Remainder(a[0]-p[0], 360)*scale, (a[1]-p[1])*km
+					dx, dy := (b[0]-a[0])*scale, (b[1]-a[1])*km
+					t := 0.0
+					if length2 := dx*dx + dy*dy; length2 > 0 {
+						t = max(0, min(1, -(ax*dx+ay*dy)/length2))
+					}
+					d := math.Hypot(ax+t*dx, ay+t*dy)
+					if prev, ok := distances[poly.country]; d <= limit+margin && (!ok || d < prev) {
+						distances[poly.country] = d
+					}
+				}
+			}
+		}
+	}
+	var best *country
+	first, second := math.Inf(1), math.Inf(1)
+	for c, d := range distances {
+		if d < first {
+			best, first, second = c, d, first
+		} else {
+			second = min(second, d)
+		}
+	}
+	if first > limit {
+		return nil, false
+	}
+	return best, second-first <= margin
 }

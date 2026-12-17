@@ -41,7 +41,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 snapshot = dict(version="ne5.1.2-geonames-" + date, date=date,
-                attribution="GeoNames (geonames.org) cities15000 and Natural Earth 1:50m",
+                attribution="GeoNames (geonames.org) cities15000 and Natural Earth 1:10m",
                 license="GeoNames CC BY 4.0, Natural Earth public domain",
                 countries=list(countries.values()), cities=rows)
 raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
