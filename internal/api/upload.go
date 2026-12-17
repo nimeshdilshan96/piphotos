@@ -37,6 +37,7 @@ type uploadError struct {
 // folder, checks its content really is an image, and renames it into place.
 // Whole files are never held in memory.
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	defer s.Thumbs.BeginMedia()()
 	r.Body = http.MaxBytesReader(w, r.Body, s.MaxUpload*maxFilesPerRequest+1<<20)
 	mr, err := r.MultipartReader()
 	if err != nil {

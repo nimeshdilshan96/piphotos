@@ -29,16 +29,17 @@ var ErrNotFound = errors.New("photo not found")
 // Photo is one indexed image. Values are never modified after creation, so
 // they can be shared between goroutines freely.
 type Photo struct {
-	ID      string
-	Path    string // slash-separated, relative to the photos folder
-	Name    string
-	Album   string
-	Size    int64
-	ModTime time.Time
-	Taken   time.Time // EXIF date taken, or ModTime
-	Width   int
-	Height  int
-	Format  Format
+	ID       string
+	Path     string // slash-separated, relative to the photos folder
+	Name     string
+	Album    string
+	Size     int64
+	ModTime  time.Time
+	Taken    time.Time // EXIF date taken, or ModTime
+	Width    int
+	Height   int
+	Format   Format
+	Metadata Metadata `json:"-"`
 }
 
 // Stamp changes whenever the original's size or mtime changes. Thumbnail
@@ -67,8 +68,12 @@ type Library struct {
 	albums map[string][]*Photo // newest first; slices are replaced, never mutated
 	all    []*Photo
 
-	trigger chan struct{}
-	onScan  []func([]*Photo)
+	trigger     chan struct{}
+	onScan      []func([]*Photo)
+	onSnapshot  func([]*Photo, bool)
+	onAdd       func(*Photo)
+	restore     func(string, int64, time.Time) *Photo
+	sourceReady func() bool
 }
 
 // New opens a library rooted at dir, creating the folder if needed. Folders
@@ -113,6 +118,11 @@ func (l *Library) SetLogger(f func(string, ...any)) { l.logf = f }
 // list of photos. Register before starting Run.
 func (l *Library) OnScan(f func([]*Photo)) { l.onScan = append(l.onScan, f) }
 
+// Observe connects the optional durable index. Call before starting scans.
+func (l *Library) Observe(snapshot func([]*Photo, bool), add func(*Photo), restore func(string, int64, time.Time) *Photo, sourceReady func() bool) {
+	l.onSnapshot, l.onAdd, l.restore, l.sourceReady = snapshot, add, restore, sourceReady
+}
+
 // Resolve maps a relative path to an absolute one, following symlinks, and
 // fails if the result is outside the photos folder.
 func (l *Library) Resolve(rel string) (string, error) {
@@ -156,9 +166,16 @@ func (l *Library) Scan() error {
 	prev := l.byPath
 	l.mu.RUnlock()
 
+	if l.sourceReady != nil && !l.sourceReady() {
+		l.onSnapshot(l.All(), false)
+		return errors.New("source unavailable")
+	}
+	source, sourceErr := os.Stat(l.root)
+	complete := sourceErr == nil
 	next := make(map[string]*Photo, len(prev))
 	err := filepath.WalkDir(l.root, func(full string, d fs.DirEntry, err error) error {
 		if err != nil {
+			complete = false
 			// An unreadable subfolder should not abort the whole scan.
 			l.logf("scan: %v", err)
 			if d != nil && d.IsDir() && full != l.root {
@@ -187,6 +204,7 @@ func (l *Library) Scan() error {
 		p, err := l.index(rel, prev[rel])
 		if err != nil {
 			if !errors.Is(err, errUnsupported) && !errors.Is(err, ErrBadPath) {
+				complete = false
 				l.logf("scan: %s: %v", rel, err)
 			}
 			return nil
@@ -197,9 +215,26 @@ func (l *Library) Scan() error {
 	if err != nil {
 		return err
 	}
+	current, err := os.Stat(l.root)
+	if err != nil || sourceErr != nil || !os.SameFile(source, current) || (l.sourceReady != nil && !l.sourceReady()) {
+		if l.onSnapshot != nil {
+			l.onSnapshot(l.All(), false)
+		}
+		return nil
+	}
+	if !complete {
+		for path, photo := range prev {
+			if _, found := next[path]; !found {
+				next[path] = photo
+			}
+		}
+	}
 	l.replace(next)
 
 	all := l.All()
+	if l.onSnapshot != nil {
+		l.onSnapshot(all, complete)
+	}
 	for _, f := range l.onScan {
 		f(all)
 	}
@@ -231,25 +266,35 @@ func (l *Library) index(rel string, prev *Photo) (*Photo, error) {
 	if prev != nil && prev.Size == fi.Size() && prev.ModTime.Equal(fi.ModTime()) {
 		return prev, nil
 	}
+	if prev == nil && l.restore != nil {
+		if restored := l.restore(rel, fi.Size(), fi.ModTime()); restored != nil {
+			return restored, nil
+		}
+	}
 	m, err := readMeta(full)
 	if err != nil {
 		return nil, err
+	}
+	after, err := os.Stat(full)
+	if err != nil || !os.SameFile(fi, after) || fi.Size() != after.Size() || !fi.ModTime().Equal(after.ModTime()) {
+		return nil, errors.New("source changed during indexing")
 	}
 	taken := m.taken
 	if taken.IsZero() {
 		taken = fi.ModTime()
 	}
 	return &Photo{
-		ID:      EncodeID(rel),
-		Path:    rel,
-		Name:    path.Base(rel),
-		Album:   AlbumOf(rel),
-		Size:    fi.Size(),
-		ModTime: fi.ModTime(),
-		Taken:   taken,
-		Width:   m.width,
-		Height:  m.height,
-		Format:  m.format,
+		ID:       EncodeID(rel),
+		Path:     rel,
+		Name:     path.Base(rel),
+		Album:    AlbumOf(rel),
+		Size:     fi.Size(),
+		ModTime:  fi.ModTime(),
+		Taken:    taken,
+		Width:    m.width,
+		Height:   m.height,
+		Format:   m.format,
+		Metadata: m.details,
 	}, nil
 }
 
@@ -308,6 +353,9 @@ func (l *Library) Add(rel string) (*Photo, error) {
 	l.byID[p.ID] = p
 	l.albums[p.Album] = insertNewest(l.albums[p.Album], p)
 	l.all = insertNewest(l.all, p)
+	if l.onAdd != nil {
+		l.onAdd(p)
+	}
 	return p, nil
 }
 

@@ -1,6 +1,8 @@
 # PiPhotos • Library metadata and overnight processing
 
-**Status** — Proposed v2 design. These documents describe future work. They do not enable jobs, change the service or migrate photos. Baseline is PiPhotos main at `fdcdad7`.
+**Current implementation** · Start with the [worker architecture](architecture.md) for the behavior on this branch and the [Pi pilot report](07-pi-pilot.md) for measured results. Processing is off by default.
+
+**Design scope** · Specs 01–05 describe the proposed v2 system against baseline `fdcdad7`. They include planned capabilities such as People and public map filtering. The [implementation checklist](06-worker-implementation.md) also defines the optional tag provider contract.
 
 ## What the user should experience
 

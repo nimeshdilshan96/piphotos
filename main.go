@@ -17,6 +17,7 @@ import (
 
 	"piphotos/internal/api"
 	"piphotos/internal/library"
+	"piphotos/internal/processing"
 	"piphotos/internal/thumbs"
 	"piphotos/internal/web"
 )
@@ -84,16 +85,46 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 		return fmt.Errorf("cache folder: %w", err)
 	}
 	th.Start(ctx)
-	if pregen {
+	cfg, configErr := processing.ConfigFromEnv(cacheDir, pregen)
+	processingStatus := func(context.Context) processing.Status {
+		return processing.Status{Phase: "disabled", Jobs: []processing.JobCount{}, Storage: []processing.Volume{}}
+	}
+	var jobs *processing.Service
+	if configErr == nil && cfg.Enabled {
+		jobs, err = processing.Start(ctx, cfg, lib, processing.Preview{
+			Version:  thumbs.SmallCacheVersion(),
+			Ready:    th.BackgroundReady,
+			Path:     func(p *library.Photo) string { return th.Path(p, thumbs.Small) },
+			Generate: th.BackgroundWait,
+			Busy:     th.ForegroundBusy,
+			Expire:   th.Expire,
+		})
+		if err == nil {
+			defer func() {
+				stop()
+				jobs.Close()
+			}()
+			processingStatus = jobs.Status
+		}
+	}
+	if configErr != nil || err != nil {
+		log.Print("processing: index_start_failed")
+		processingStatus = func(context.Context) processing.Status {
+			return processing.Status{Enabled: true, Degraded: true, Phase: "paused", PauseReason: "index-unavailable",
+				Jobs: []processing.JobCount{}, Storage: []processing.Volume{}}
+		}
+	}
+	if jobs == nil && pregen {
 		lib.OnScan(th.Pregen)
 	}
 
 	srv := &api.Server{
-		Lib:         lib,
-		Thumbs:      th,
-		MaxUpload:   maxUpload,
-		BackupStamp: backupStamp,
-		Web:         web.FS,
+		Lib:              lib,
+		Thumbs:           th,
+		MaxUpload:        maxUpload,
+		BackupStamp:      backupStamp,
+		ProcessingStatus: processingStatus,
+		Web:              web.FS,
 	}
 	httpSrv := &http.Server{
 		Addr:              addr,

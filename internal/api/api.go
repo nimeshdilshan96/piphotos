@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"piphotos/internal/library"
+	"piphotos/internal/processing"
 	"piphotos/internal/thumbs"
 )
 
@@ -31,7 +32,8 @@ type Server struct {
 	MaxUpload int64 // per-file limit in bytes
 	// BackupStamp, when set, is a file whose mtime is the time of the last
 	// backup (e.g. touched by a nightly rsync). Empty hides the label.
-	BackupStamp string
+	BackupStamp      string
+	ProcessingStatus func(context.Context) processing.Status
 	// Web is the embedded front end, served at /.
 	Web fs.FS
 	// Now is replaceable in tests; it decides the Uploads/YYYY/MM folder.
@@ -51,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 		w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("GET /api/status", s.status)
+	mux.HandleFunc("GET /api/processing/status", s.processingStatus)
 	mux.HandleFunc("GET /api/albums", s.albums)
 	mux.HandleFunc("GET /api/albums/{album}", s.album)
 	mux.HandleFunc("GET /api/photos/{id}/thumb", s.thumb(thumbs.Small))
@@ -118,6 +121,15 @@ func (s *Server) photoJSON(p *library.Photo) photoJSON {
 		Original:   base + "/original",
 		ThumbReady: s.Thumbs.Ready(p, thumbs.Small),
 	}
+}
+
+func (s *Server) processingStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	out := processing.Status{Phase: "disabled", Jobs: []processing.JobCount{}, Storage: []processing.Volume{}}
+	if s.ProcessingStatus != nil {
+		out = s.ProcessingStatus(r.Context())
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
@@ -188,6 +200,7 @@ func (s *Server) thumb(size thumbs.Size) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		defer s.Thumbs.BeginMedia()()
 		path, ready, stale := s.Thumbs.Lookup(p, size)
 		if !ready && r.URL.Query().Get("wait") == "1" {
 			// The viewer asks to wait: answer the moment the image exists
@@ -227,6 +240,7 @@ func (s *Server) original(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer s.Thumbs.BeginMedia()()
 	path, err := s.Lib.Resolve(p.Path)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "photo not found")

@@ -481,3 +481,20 @@ nav>*:hover{color:black}
 .v-strip button{width:min(8vw,52px);height:auto;aspect-ratio:4/5;border-radius:clamp(4px,1vw,9px);background:none;transition:opacity .15s,transform .15s}
 .v-strip button:not([aria-current=true]){opacity:.68}
 .v-strip button:not([aria-current=true]):is(:hover,:focus-visible){opacity:1;transform:translateY(-3px)}
+
+/* Read-only worker progress. Keep the gallery's controls above the fold. */
+#preferences { width: min(390px, 92vw); max-height: min(75dvh, calc(100dvh - 90px)); }
+#processing { margin-top: 18px; border-top: 1px solid #e6e6e4; padding-top: 15px; }
+#processing summary { cursor: pointer; line-height: 24px; }
+#processing-phase { float: right; font-size: 13px; color: #53606d; }
+#processing-phase[data-state="overnight"] { color: #1561af; }
+#processing-phase[data-state="paused"] { color: #94550a; }
+#processing-info { font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+#processing-info p { margin: 10px 0 0; color: #575e66; }
+#processing-info dl { margin: 10px 0 0; }
+#processing-info dl div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+#processing-info dt { color: #575e66; }
+#processing-info dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+#processing-info ul { margin: 12px 0 0; padding: 0; list-style: none; }
+#processing-info li { padding: 8px 0; border-top: 1px solid #ececea; }
+#processing-info li span { display: block; color: #575e66; }
