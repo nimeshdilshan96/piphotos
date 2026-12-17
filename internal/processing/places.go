@@ -44,6 +44,7 @@ type placeIndex struct {
 	version   string
 	radius    float64
 	countries map[cell][]polygon
+	names     map[string]string
 	cities    map[string]map[cell][]city
 }
 
@@ -108,12 +109,14 @@ func openPlaces(cfg Config) (*placeIndex, error) {
 	index := &placeIndex{
 		version: fmt.Sprintf("%s:%x:%.6g", d.Version, check, cfg.PlaceRadiusKM), radius: cfg.PlaceRadiusKM,
 		countries: map[cell][]polygon{}, cities: map[string]map[cell][]city{},
+		names: map[string]string{},
 	}
 	for i := range d.Countries {
 		c := &d.Countries[i]
 		if !validCountry(c.Code) || !validLabel(c.Name) || index.cities[c.Code] != nil || len(c.Polygons) == 0 {
 			return nil, errors.New("dataset_country")
 		}
+		index.names[c.Code] = c.Name
 		index.cities[c.Code] = map[cell][]city{}
 		for _, rings := range c.Polygons {
 			if len(rings) == 0 {

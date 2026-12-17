@@ -47,7 +47,7 @@ The [job handlers](../../internal/processing/jobs.go) implement four durable job
 
 For example, an evening upload with valid GPS and a unique file size can receive a preview immediately. With default preview generation, the next nightly window can compute its perceptual fingerprint. The location job uses the bundled snapshot unless overridden. With tagging unconfigured, there is no tag job to wait for.
 
-**Feature boundaries.** The [private graph views](../../internal/processing/graph.go) aggregate place counts and transitions. Unknown stops, ambiguous capture times and gaps over 30 days break links. The animated header still uses album and month data. Public place filtering, tag and duplicate review, and People remain future work. Face detection, embeddings and recognition have no worker or activation switch. The [People spec](04-tags-and-people.md) requires authentication and explicit opt-in.
+**Feature boundaries.** The [private graph views](../../internal/processing/graph.go) aggregate place counts and transitions. Unknown stops, ambiguous capture times and gaps over 30 days break links. With `PIPHOTOS_MAP=true`, the [map endpoint](../../internal/processing/map.go) joins the active dataset to current photo revisions and checks them against the visible gallery. It returns city or country labels, photo IDs and reliable transition pairs so search can exclude filtered stops. The header counts all matching photos before sampling up to 96 blue dots. No GPS coordinates enter the map response. Tag and duplicate review and People remain future work. Face detection, embeddings and recognition have no worker or activation switch. The [People spec](04-tags-and-people.md) requires authentication and explicit opt-in.
 
 ## Scheduling and foreground priority
 

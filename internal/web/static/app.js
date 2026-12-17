@@ -75,11 +75,39 @@
     renderAlbums();
   }
 
+  let mapData={state:'loading'},mapAlbum,mapRequest=0,mapChecked=0
+  const placeNames=new Map()
+  function refreshAtlas(changed) {
+    if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
+    mapChecked=Date.now()
+    const album=state.album,request=++mapRequest
+    if(mapAlbum!==album){
+      mapAlbum=album
+      mapData={state:'loading'}
+      placeNames.clear()
+    }
+    async function load(){
+      let data
+      try { data=await getJSON('/api/map?album='+encodeURIComponent(album)) }
+      catch { data={state:'unavailable'} }
+      if(request!==mapRequest||album!==state.album)return
+      if(JSON.stringify(data)===JSON.stringify(mapData))return
+      mapData=data
+      placeNames.clear()
+      for(const p of data.places||[])for(const id of p.photos)placeNames.set(id,p.label)
+      if(search.value.trim())renderGallery()
+      else updateAtlas(state.photos.map(p=>state.tiles.get(p.id)).filter(Boolean),data)
+    }
+    load()
+  }
+
   async function loadPhotos() {
     clearTimeout(state.pollTimer);
     const gallery = $('gallery');
     try {
-      const data = await getJSON('/api/albums/' + encodeURIComponent(state.album));
+      const album = state.album;
+      const data = await getJSON('/api/albums/' + encodeURIComponent(album));
+      if (album !== state.album) return;
       const incoming = data.photos || [];
       const samePhotos = state.loaded && incoming.length === state.source.length &&
         incoming.every((p, i) => {
@@ -87,6 +115,7 @@
           return old.id === p.id && old.thumb === p.thumb && old.taken === p.taken &&
             old.album === p.album && old.name === p.name && old.format === p.format;
         });
+      refreshAtlas(!samePhotos);
       if (samePhotos) {
         // Keep the grid mounted during polling. Filtered results share these objects.
         incoming.forEach((p, i) => {
@@ -301,25 +330,57 @@ setInterval(()=>{
  hintIndex=(hintIndex+1)%searchHints.length
  updateSearchHint()
 },3000)
-let sleepTimer,reactionTimer,lookUntil=0
+let reactionTimer,cursor,tracking=false
 function mood(state){
  pip.dataset.mood=state
 }
-function awake(){
- if(pip.dataset.mood==='sleep')mood('idle')
- clearTimeout(sleepTimer)
- sleepTimer=setTimeout(()=>{mood('sleep');face.style.transform='translateY(4px)'},20000)
-}
-function look(x,y){
- const r=pip.getBoundingClientRect(),dx=x-r.left-r.width/2,dy=y-r.top-r.height/2
- const scale=6/Math.max(80,Math.hypot(dx,dy))
+function look(x,y,r=pip.getBoundingClientRect()){
+ const dx=x-r.left-r.width/2,dy=y-r.top-r.height/2
+ const scale=6/Math.max(tracking?28:80,Math.hypot(dx,dy))
  face.style.transform='translate('+dx*scale+'px,'+dy*scale+'px)'
 }
+// Let Pip explore between interactions. One timer owns both the glance and return.
+let glanceTimer,glancing=false,angle=Math.random()*Math.PI*2
+function scheduleGlance(){
+ clearTimeout(glanceTimer)
+ if(glancing)face.style.transform=''
+ glancing=false
+ if(tracking||document.hidden||reduced.matches)return
+ glanceTimer=setTimeout(()=>{
+  angle+=1.4+Math.random()*3.4
+  const x=Math.cos(angle)*5.5,y=Math.sin(angle)*3.5
+  glancing=true
+  face.style.transform='translate('+x+'px,'+y+'px)'
+  glanceTimer=setTimeout(scheduleGlance,900+Math.random()*900)
+ },2400+Math.random()*2200)
+}
+function trackCursor(){
+ const r=pip.getBoundingClientRect()
+ const nearby=!!cursor&&!reduced.matches&&!document.hidden&&
+  Math.hypot(cursor.x-r.left-r.width/2,cursor.y-r.top-r.height/2)<=(tracking?240:220)
+ if(nearby!==tracking){
+  tracking=nearby
+  face.style.transitionDuration=tracking?'90ms':''
+  if(!tracking)face.style.transform=''
+  scheduleGlance()
+ }
+ if(tracking)look(cursor.x,cursor.y,r)
+}
+function releaseCursor(){
+ cursor=null
+ trackCursor()
+ scheduleGlance()
+}
+document.addEventListener('pointerleave',releaseCursor)
+window.addEventListener('blur',releaseCursor)
+document.addEventListener('visibilitychange',releaseCursor)
+reduced.addEventListener('change',releaseCursor)
 function react(state,target){
- awake();clearTimeout(reactionTimer);mood(state)
- lookUntil=performance.now()+700
- if(target){const r=target.getBoundingClientRect();look(r.left+r.width/2,r.top+r.height/2)}
- reactionTimer=setTimeout(()=>{mood('idle');face.style.transform=''},1100)
+ trackCursor()
+ scheduleGlance()
+ clearTimeout(reactionTimer);mood(state)
+ if(!tracking&&target){const r=target.getBoundingClientRect();look(r.left+r.width/2,r.top+r.height/2)}
+ reactionTimer=setTimeout(()=>{mood('idle');if(!tracking)face.style.transform=''},1100)
 }
 let flight
 function follow(event){
@@ -339,14 +400,18 @@ function follow(event){
     {transform:move(dx*.5,dy*.5+Math.min(48,Math.abs(dx)*.09+12)),offset:.5,zIndex:8},
     {transform:move(0,0),zIndex:8}
    ],{duration:540,easing:'cubic-bezier(.35,0,.2,1)'})
+   flight.onfinish=trackCursor
   }
  }
  react('idle',gallery.querySelector(".tile"))
 }
-window.addEventListener('pointermove',e=>{awake();if(performance.now()>lookUntil)look(e.clientX,e.clientY)},{passive:true})
+window.addEventListener('pointermove',e=>{
+ if(e.pointerType==='touch')return
+ cursor={x:e.clientX,y:e.clientY}
+ trackCursor()
+},{passive:true})
 window.addEventListener('scroll',follow,{passive:true})
 window.addEventListener('resize',follow)
-window.addEventListener('keydown',awake)
 search.addEventListener('input',()=>react(!state.photos.length?'empty':search.value?'search':'happy',search))
 search.addEventListener('focus',()=>react('search',search))
 gallery.addEventListener('click',()=>react('happy',gallery.querySelector(".tile")))
@@ -374,15 +439,13 @@ follow()
   window.addEventListener('resize',track)
   function renderGallery(){
     const query=search.value.trim().toLowerCase()
-    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format].join(' ').toLowerCase().includes(query))
+    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id)].join(' ').toLowerCase().includes(query))
     if($('order').selectedIndex)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
     $('collection').textContent=state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
     const grid=gallery.querySelector('.grid') || el('div','grid')
     const cards=state.photos.map((p,i)=>{
       const card=tile(p,i)
-      card.dataset.album=p.album
-      card.dataset.month=p.taken.slice(0,7)
       card.dataset.date=dateLabel.format(parseTaken(p.taken))
       const current=grid.children[i]
       if(current!==card)grid.insertBefore(card,current||null)
@@ -392,7 +455,7 @@ follow()
     for(const id of state.tiles.keys())if(!seen.has(id))state.tiles.delete(id)
     while(grid.children.length>cards.length)grid.lastElementChild.remove()
     if(grid.parentNode!==gallery)gallery.replaceChildren(grid)
-    updateAtlas(cards)
+    updateAtlas(cards,mapData)
     if(!cards.length){
       $('products').textContent=''
       showMessage(query?'No matching photos':'No photos yet',query?'Try another name, album or date.':'Upload photos to get started.')
@@ -722,48 +785,65 @@ follow()
     $('uc-dismiss').addEventListener('click', () => { card.hidden = true; });
   })();
 
-// Group a bounded sample by album and month. No location data leaves the device.
+// Resolve photo IDs against the current gallery. No original GPS is needed.
 function createAtlas(){
 const dialog=document.querySelector('#atlas'),$=s=>dialog.querySelector(s),canvas=$('canvas'),ctx=canvas.getContext('2d')
-
 const points=[],groups=[],links=[],all=[]
 const left=-1.5,right=1.5,top=-1.05,bottom=1.05
 const place=p=>p.group.name
-const crossAlbum=(a,b)=>a.album!==b.album
-function update(cards){
- const buckets=new Map()
+const crossCountry=(a,b)=>a.country!==b.country
+function update(cards,data){
  points.length=groups.length=links.length=all.length=0
  cycle=elapsed=0
  hover=selected=shown=null
+ tip.hidden=true
  $('.inspect').hidden=true
- const count=Math.min(cards.length,96)
- for(let i=0;i<count;i++){
-  const card=cards[Math.floor(i*cards.length/count)]
-  const {album,month}=card.dataset
-  const name=album+' · '+month
-  let group=buckets.get(name)
-  if(!group){
-   const n=groups.length, angle=n*2.4+.55, radius=n?Math.min(1,.42+.14*Math.sqrt(n)):0
-   group={name,album,x:Math.cos(angle)*radius,y:Math.sin(angle)*radius*.68,z:0,list:[],color:'#2A92FE'}
-   if(n)links.push([groups[Math.floor((n-1)/2)],group])
-   groups.push(group)
-   buckets.set(name,group)
-  }
-  const j=group.list.length,r=.12+.044*Math.sqrt(j),a=j*2.4+.68
-  const point={group,album,card,img:card.firstChild,color:group.color,
-   x:group.x+Math.cos(a)*r,y:group.y+Math.sin(a)*r,z:Math.sin(i*7)*.13}
-  group.list.push(point)
-  points.push(point)
-  links.push([group,point])
+ const visible=new Map(cards.map(card=>[card.dataset.id,card]))
+ const buckets=(data.places||[]).map(p=>({
+  name:p.label,country:p.country,cards:p.photos.map(id=>visible.get(id)).filter(Boolean)
+ })).filter(g=>g.cards.length).sort((a,b)=>b.cards.length-a.cards.length||a.name.localeCompare(b.name))
+ const located=buckets.reduce((sum,g)=>sum+g.cards.length,0)
+ const byPhoto=new Map()
+ for(const group of buckets.slice(0,96)){
+  const n=groups.length,angle=n*2.4+.55
+  const radius=n?Math.min(1,.27+.77*Math.sqrt(n/Math.max(4,Math.min(96,buckets.length)-1))):0
+  const card=group.cards[0]
+  Object.assign(group,{group,card,img:card.firstChild,color:'#2A92FE',list:[group],
+   x:Math.cos(angle)*radius,y:Math.sin(angle)*radius*.68,z:Math.sin(n*7)*.13})
+  groups.push(group)
+  points.push(group)
+  for(const c of group.cards)byPhoto.set(c.dataset.id,group)
  }
- all.push(...groups,...points)
- $('#stats').textContent=count+' of '+cards.length+' photos'
+ // A place gets one representative first. Share spare dots across visits.
+ for(let j=1;points.length<96;j++){
+  const before=points.length
+  for(const group of groups){
+   if(j>=group.cards.length||points.length>=96)break
+   const card=group.cards[j],a=(j-1)*2.4+.68,r=.09+.044*Math.sqrt(j)
+   const point={group,card,img:card.firstChild,country:group.country,color:group.color,
+    x:group.x+Math.cos(a)*r,y:group.y+Math.sin(a)*r,z:Math.sin(points.length*7)*.13}
+   group.list.push(point)
+   points.push(point)
+   links.push([group,point])
+  }
+  if(points.length===before)break
+ }
+ const pairs=new Set()
+ for(const [from,to] of data.links||[]){
+  const a=byPhoto.get(from),b=byPhoto.get(to)
+  if(!a||!b||a===b)continue
+  const key=[groups.indexOf(a),groups.indexOf(b)].sort().join(':')
+  if(!pairs.has(key)){links.push([a,b]);pairs.add(key)}
+ }
+ all.push(...points)
+ const empty={disabled:'Location sharing is off',unavailable:'Locations unavailable',indexing:'Indexing locations…',loading:'Loading locations…'}
+ $('#stats').textContent=located?located+' of '+cards.length+' photos · '+buckets.length+(buckets.length===1?' place':' places'):empty[data.state]||'No matching locations'
  resize()
 }
 let seed=17
 function rand(){seed=seed*16807%2147483647;return seed/2147483647}
 
-let w,h,scale,zoom=1,yaw=0,tilt=0,selected,hover,drag
+let w,h,scale,scaleX,zoom=1,yaw=0,tilt=0,selected,hover,drag
 // Scale particle density and padding with the current set of projected locations.
 function buildDust(x0,x1,y0,y1){
  const pad=Math.max(.32,Math.min(x1-x0,y1-y0)*.24)
@@ -793,44 +873,74 @@ function drawBackdrop(){
 }
 function project(p){
  const x=p.x-(left+right)/2,y=p.y-(top+bottom)/2,z=p.z*Math.cos(yaw)-x*Math.sin(yaw)
- p.u=w/2+scale*zoom*(x*Math.cos(yaw)+p.z*Math.sin(yaw))
+ p.u=w/2+scaleX*zoom*(x*Math.cos(yaw)+p.z*Math.sin(yaw))
  p.v=h/2+scale*zoom*(y*Math.cos(tilt)-z*Math.sin(tilt))
 }
+// Animate independently of the orbit so a hovered or selected dot still pulses.
+const pulse=document.createElement('span')
+pulse.className='node-pulse'
+pulse.setAttribute('aria-hidden','true')
+pulse.hidden=true
+canvas.after(pulse)
 const tip=document.createElement('div')
 tip.className='pin-tip'
+tip.hidden=true
 tip.innerHTML='<img alt=""><div><span></span><small></small></div>'
 dialog.append(tip)
 let shown,cycle=0,elapsed=0
+let tipX=0,tipY=0,tipLeft=false,travel=null
 function tooltip(p){
+ const entering=tip.hidden
  tip.hidden=!p
- if(!p)return
- if(shown!==p){
+ if(!p){travel=null;return}
+ const changed=shown!==p
+ if(changed){
   shown=p
-  tip.querySelector('img').hidden=!p.img.src; if(p.img)tip.querySelector('img').src=p.img.src
+  const img=tip.querySelector('img')
+  img.hidden=!p.img.src
+  img.src=p.img.src
   tip.querySelector('span').textContent=p.card.dataset.date
   tip.querySelector('small').textContent=place(p)
-  if(!still.matches)tip.animate([{opacity:0},{opacity:1}],{duration:280})
+  if(!still.matches){
+   for(const child of tip.children){
+    child.getAnimations().forEach(a=>a.cancel())
+    child.animate([{opacity:.35},{opacity:1}],{duration:220,easing:'ease-out'})
+   }
+  }
  }
  const tw=tip.offsetWidth,th=tip.offsetHeight
- const x=p.u>w/2?p.u-tw-25:p.u+25
+ // Keep the same side through center crossings. Switch only near an edge.
+ const safeLeft=Math.min(355,w-tw-10)
+ const room=tw+30
+ const wasLeft=tipLeft
+ if(p.u<safeLeft+room)tipLeft=false
+ else if(entering)tipLeft=p.u>w/2
+ else if(p.u<room-8&&w-p.u>=room+8)tipLeft=false
+ else if(w-p.u<room-8&&p.u>=room+8)tipLeft=true
+ const x=Math.max(safeLeft,Math.min(w-tw-5,tipLeft?p.u-tw-25:p.u+25))
  const y=Math.max(6,Math.min(h-th-6,p.v-th/2))
- const tx=Math.max(5,Math.min(w-tw-5,x))
- tip.style.transform='translate('+Math.round(tx)+'px,'+Math.round(y)+'px)'
- ctx.beginPath();ctx.moveTo(p.u,p.v);ctx.lineTo(p.u>w/2?tx+tw:tx,y+th/2)
- ctx.strokeStyle='#2A92FE';ctx.stroke()
- ctx.beginPath();ctx.arc(p.u,p.v,12,0,Math.PI*2);ctx.stroke()
+ const now=performance.now()
+ if(entering||still.matches)travel=null
+ else if(changed||wasLeft!==tipLeft)travel={x:tipX,y:tipY,start:now,duration:hover?240:520}
+ // Ease toward a moving destination, then follow the dot without any lag.
+ let t=travel?Math.min(1,(now-travel.start)/travel.duration):1
+ if(t>=1)travel=null
+ t=t*t*(3-2*t)
+ tipX=travel?travel.x+(x-travel.x)*t:x
+ tipY=travel?travel.y+(y-travel.y)*t:y
+ tip.style.transform='translate3d('+tipX+'px,'+tipY+'px,0)'
 }
 let panX=0,panY=0
-function draw(){
+function draw(dt=0){
  ctx.clearRect(0,0,w,h)
  all.forEach(project)
  const compact=!dialog.matches(":modal")
  const focus=compact?(hover?.list?.[0]||hover||points[cycle]):selected
  if(compact&&points.length){
   const target=points[cycle]
-  const smooth=still.matches?1:.13
+  const smooth=still.matches?1:1-Math.exp(-4.2*dt)
   if(!hover&&!drag){
-   panX+=((w/2-target.u)*.68-panX)*smooth
+   panX+=((w/2-target.u)*.58+w*.12-panX)*smooth
    panY+=((h/2-target.v)*.85-panY)*smooth
   }
   for(const p of all){p.u+=panX;p.v+=panY}
@@ -838,16 +948,21 @@ function draw(){
  if(compact) drawBackdrop()
  else for(const p of dust){project(p);ctx.fillStyle=p.ink;ctx.fillRect(p.u,p.v,1.3,1.3)}
  const visible=p=>p&&p.u>9&&p.u<w-9&&p.v>9&&p.v<h-9
+ pulse.hidden=!visible(focus)
+ if(!pulse.hidden)pulse.style.transform='translate3d('+focus.u+'px,'+focus.v+'px,0)'
  for(const [a,b] of links){
  const bright=a===hover||b===hover||b===focus||a===focus?.group||b===focus?.group
  ctx.strokeStyle='#2A92FE'
- ctx.lineWidth=crossAlbum(a,b)?2:bright?1.55:1.1
- const dx=b.u-a.u,dy=b.v-a.v
- const bend=Math.min(.22,64/Math.max(1,Math.hypot(dx,dy)))
+ const international=crossCountry(a,b)
+ ctx.lineWidth=international?2:bright?1.55:1.1
  ctx.beginPath()
  ctx.moveTo(a.u,a.v)
- if(crossAlbum(a,b))ctx.quadraticCurveTo((a.u+b.u)/2-dy*bend,(a.v+b.v)/2+dx*bend,b.u,b.v)
- else ctx.lineTo(b.u,b.v)
+ if(international){
+  const dx=b.u-a.u,dy=b.v-a.v
+  // Keep the arc on the same side throughout the rotation.
+  const bend=(a.x<b.x?-1:1)*Math.min(.52,h*.46/Math.max(1,Math.hypot(dx,dy)))
+  ctx.quadraticCurveTo((a.u+b.u)/2-dy*bend,(a.v+b.v)/2+dx*bend,b.u,b.v)
+ }else ctx.lineTo(b.u,b.v)
  ctx.stroke()
  }
  for(const p of all){
@@ -859,8 +974,13 @@ function draw(){
  }
  if(compact){tooltip(visible(focus)?focus:null);return}
  ctx.font='11px Menlo,monospace'
- for(const g of groups){
- const text=g.name+(' · '+g.list.length),x=g.u>w*.62?g.u-ctx.measureText(text).width-13:g.u+13
+ const labels=[]
+ for(const g of [...new Set([hover?.group,selected?.group,...groups])]){
+ if(!g)continue
+ const text=g.name+(' · '+g.cards.length),x=g.u>w*.62?g.u-ctx.measureText(text).width-13:g.u+13
+ const width=ctx.measureText(text).width
+ if(labels.some(l=>Math.abs(l.y-g.v)<18&&x<l.end&&x+width>l.x))continue
+ labels.push({x:x-5,end:x+width+5,y:g.v})
  ctx.fillStyle='#f9f9f8df';ctx.fillRect(x-3,g.v-23,ctx.measureText(text).width+6,16)
  ctx.fillStyle=g.color;ctx.fillText(text,x,g.v-11)
  }
@@ -874,7 +994,8 @@ function resize(){
   backdrop.width=bw*d;backdrop.height=bh*d;dots.setTransform(d,0,0,d,0,0)
  }
  canvas.width=w*d;canvas.height=h*d;ctx.setTransform(d,0,0,d,0,0)
- scale=dialog.matches(':modal')?Math.min((w-100)/(right-left),(h-220)/(bottom-top)):1.65*Math.min((w-32)/(right-left),(h-38)/(bottom-top))
+ scale=dialog.matches(':modal')?Math.min((w-100)/(right-left),(h-220)/(bottom-top)):1.90*Math.min((w-32)/(right-left),(h-38)/(bottom-top))
+ scaleX=dialog.matches(':modal')?scale:Math.max(scale,w*.58)
  draw()
 }
 function choose(p){
@@ -930,17 +1051,16 @@ let inView=false,frame=0,previous=0,phase=0,hold=0
 const still=matchMedia('(prefers-reduced-motion: reduce)')
 function orbit(t){
  frame=requestAnimationFrame(orbit)
- if(t-previous<32)return
  const dt=Math.min(60,t-previous)/1000
  previous=t
- if(drag||hover||t<hold)return
+ if(drag||hover||t<hold){if(travel)draw();return}
  elapsed+=dt
- if(points.length&&elapsed>=4){cycle=(cycle+1)%points.length;elapsed=0}
+ if(points.length&&elapsed>=7){cycle=(cycle+1)%points.length;elapsed=0}
  const before=phase
  phase+=dt*.32
  yaw+=.68*(Math.sin(phase)-Math.sin(before))
  tilt+=.32*(Math.sin(phase*.8)-Math.sin(before*.8))
- draw()
+ draw(dt)
 }
 function autoplay(){
  cancelAnimationFrame(frame)

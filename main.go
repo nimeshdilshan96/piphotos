@@ -126,6 +126,9 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 		ProcessingStatus: processingStatus,
 		Web:              web.FS,
 	}
+	if jobs != nil && os.Getenv("PIPHOTOS_MAP") == "true" {
+		srv.LocationMap = jobs.LocationMap
+	}
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           api.Logging(srv.Handler()),

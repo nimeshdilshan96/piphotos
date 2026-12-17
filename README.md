@@ -78,6 +78,7 @@ Set `PIPHOTOS_PROCESSING=true` to enable the durable index and single background
 | Environment variable | Default | Purpose |
 |---|---|---|
 | `PIPHOTOS_PROCESSING` | `false` | Enable the durable index and queue. |
+| `PIPHOTOS_MAP` | `false` | Allow gallery viewers to see resolved places and associated photos. Requires processing. |
 | `PIPHOTOS_STATE` | `/var/lib/piphotos/state` | Private directory for SQLite and its journal files. Use a directory separate from the originals and thumbnails. |
 | `PIPHOTOS_TIME_ZONE` | System local zone | IANA time zone for the worker schedule, such as `Europe/Oslo`. |
 | `PIPHOTOS_PROCESSING_WINDOW` | `01:00-05:00` | Local times for nightly work. The last 15 minutes of the default window are reserved for maintenance. |
@@ -93,6 +94,8 @@ Uploads appear in the gallery before durable jobs finish. Files copied directly 
 Use Settings to see worker progress or read `GET /api/processing/status`. Owner controls are local files in the private state directory. Create `pause` to pause background work and remove it to resume. Create an empty `retry` file to retry failed jobs or `run-now` to request up to 15 minutes of work. The service consumes the latter two files. Resource limits also apply to manual runs.
 
 With processing enabled, the app automatically uses the [bundled offline places](internal/processing/data/README.md). No separate geographic download or configuration is required. After an upgrade, the next scan requeues eligible blocked location jobs for the nightly window. Lookups stay on the device. Invalid overrides fail closed.
+
+Set `PIPHOTOS_MAP=true` alongside `PIPHOTOS_PROCESSING=true` and restart to share city and country labels with everyone who can access this gallery. The map reads existing results from SQLite and refreshes with the gallery. No new scan or location run is required to resolve previously matched photos. Search by city or country to narrow the grid. Photos without matches remain in Photos. Map positions are abstract. Straight links connect places in the same country and curves connect countries. Links describe neighboring photo times, not verified trips. The map response omits GPS coordinates. Original downloads may still include EXIF.
 
 For a custom dataset, prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB. Tags and precise photo locations stay inside private state. Face processing requires a future authenticated owner interface.
 
@@ -197,6 +200,7 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 | GET | `/api/photos/{id}/original` | Original file. Add `?download=1` for `Content-Disposition: attachment`. |
 | POST | `/api/upload` | `multipart/form-data`, one or more files. Returns `201 {ids: [...]}`. Errors: `413` too large, `415` not an image. |
 | GET | `/api/status` | `{photos, lastBackup}` |
+| GET | `/api/map?album=_all` | Sharing state, resolved place labels, gallery photo IDs and adjacent photo pairs. Omit album for the whole gallery. |
 | GET | `/api/processing/status` | Read-only worker phase, pause reason, scan time, job counts, storage and backup status. |
 | GET | `/healthz` | `ok` |
 
