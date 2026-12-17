@@ -42,6 +42,10 @@ func TestOfflinePlacesAndExactBorders(t *testing.T) {
 		{"Sri Lanka", "LK", "country", 8.7, 80.1},
 		{"", "", "ambiguous", 60, 12},
 		{"", "", "unknown", 0, 10},
+		{"Norway", "NO", "coastal_country", 58.99, 10},
+		{"Sri Lanka", "LK", "coastal_country", 5.99, 80},
+		{"", "", "ambiguous", 58.99, 12},
+		{"", "", "unknown", 58.97, 10},
 	} {
 		p := index.resolve(tc.lat, tc.lon)
 		if p.label != tc.label || p.country != tc.country || p.method != tc.method {
