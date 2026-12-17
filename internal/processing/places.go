@@ -2,7 +2,9 @@ package processing
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -50,26 +52,45 @@ type placeResult struct {
 	lat, lon                   *float64
 }
 
+//go:embed data/world.json.gz
+var bundledPlaces []byte
+
+//go:embed data/world.sha256
+var bundledDigest string
+
 func openPlaces(cfg Config) (*placeIndex, error) {
-	if cfg.Places == "" {
-		return nil, nil
-	}
-	f, err := os.Open(cfg.Places)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 16<<20 {
-		return nil, errors.New("invalid_dataset_file")
-	}
 	const maxDataset = 16 << 20
-	data, err := io.ReadAll(io.LimitReader(f, maxDataset+1))
+	var reader io.ReadCloser
+	digest := cfg.PlacesSHA256
+	if cfg.Places == "" {
+		if digest != "" {
+			return nil, errors.New("missing_dataset_path")
+		}
+		gz, err := gzip.NewReader(bytes.NewReader(bundledPlaces))
+		if err != nil {
+			return nil, errors.New("dataset_compression")
+		}
+		reader = gz
+		digest = strings.TrimSpace(bundledDigest)
+	} else {
+		f, err := os.Open(cfg.Places)
+		if err != nil {
+			return nil, err
+		}
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxDataset {
+			f.Close()
+			return nil, errors.New("invalid_dataset_file")
+		}
+		reader = f
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, maxDataset+1))
 	if err != nil || len(data) > maxDataset {
 		return nil, errors.New("dataset_read")
 	}
 	check := sha256.Sum256(data)
-	if !strings.EqualFold(cfg.PlacesSHA256, hex.EncodeToString(check[:])) {
+	if !strings.EqualFold(digest, hex.EncodeToString(check[:])) {
 		return nil, errors.New("dataset_checksum")
 	}
 	var d placeDataset

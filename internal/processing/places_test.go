@@ -77,3 +77,28 @@ func TestOvernightWindowAcrossMidnightAndDST(t *testing.T) {
 		t.Fatalf("fall back: %+v", w)
 	}
 }
+
+func TestBundledPlaces(t *testing.T) {
+	idx, err := openPlaces(Config{PlaceRadiusKM: 25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		lat, lon   float64
+		city, code string
+	}{
+		{59.9139, 10.7522, "Oslo", "NO"},
+		{6.9271, 79.8612, "Colombo", "LK"},
+		{7.2906, 80.6337, "Kandy", "LK"},
+		{48.8566, 2.3522, "Paris", "FR"},
+		{0, -30, "", ""},
+	} {
+		got := idx.resolve(tc.lat, tc.lon)
+		if got.label != tc.city || got.country != tc.code {
+			t.Errorf("%s: %+v", tc.city, got)
+		}
+	}
+	if _, err := openPlaces(Config{PlacesSHA256: "incomplete"}); err == nil {
+		t.Fatal("ignored partial override")
+	}
+}
