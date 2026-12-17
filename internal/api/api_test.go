@@ -575,3 +575,12 @@ func TestLargeWaitGivesUpWithContext(t *testing.T) {
 		t.Errorf("expected placeholder after the client gave up, got %v", rec.Header())
 	}
 }
+
+func TestMapDisabledByDefault(t *testing.T) {
+	e := newEnv(t)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, httptest.NewRequest("GET", "/api/map", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"disabled"`) || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("map response %v", w)
+	}
+}

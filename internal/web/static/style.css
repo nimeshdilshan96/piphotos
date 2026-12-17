@@ -352,7 +352,7 @@ header{justify-content:flex-end}
 #pip.docked{position:fixed;right:max(5%,calc(50% - 568px));top:30px;width:36px;height:36px;margin:0;z-index:3}
 #face{transition:transform .28s ease-out}
 #eyes{transform-origin:36px 30px;transition:transform .1s}
-#pip.blink #eyes,#pip[data-mood=sleep] #eyes{transform:scaleY(.13)}
+#pip.blink #eyes{transform:scaleY(.13)}
 #pip[data-mood=search] #eyes{transform:scaleY(.85)}
 #pip[data-mood=empty] #eyes{transform:rotate(-6deg)}
 #pip[data-mood=happy] #eyes{transform:scaleY(.7)}
@@ -398,7 +398,14 @@ body:has(#atlas:modal){overflow:hidden}
 #atlas:not(:modal) .inspect{bottom:52px;font-size:11px}
 #atlas:not(:modal) .inspect img{width:42px;height:54px}
 #atlas:not(:modal) #untagged{inset:60px 12px 50px}
-@media(max-width:800px){.hero{grid-template-columns:100%;gap:40px}}
+@media(max-width:760px){.hero{grid-template-columns:100%;gap:40px}}
+@media(min-width:761px){
+ .hero{min-height:clamp(340px,32vw,410px)}
+ .hero>div:first-child{grid-area:1/1;position:relative;pointer-events:none}
+ .hero .actions :is(input,button),.hero h1 span{pointer-events:auto}
+ #atlas:not(:modal){grid-area:1/1/2/-1;order:-1;border-radius:0}
+ #atlas:not(:modal) canvas{mask-image:radial-gradient(ellipse 460px 188px at 80px 50%,transparent 28%,#0002 56%,#000 90%)}
+}
 
 #atlas:modal{background:#f9f9f8}
 #atlas:not(:modal) .bar,#atlas:not(:modal) .inspect,#atlas:not(:modal) #untagged{display:none}
@@ -498,3 +505,12 @@ nav>*:hover{color:black}
 #processing-info ul { margin: 12px 0 0; padding: 0; list-style: none; }
 #processing-info li { padding: 8px 0; border-top: 1px solid #ececea; }
 #processing-info li span { display: block; color: #575e66; }
+
+#atlas .node-pulse{position:absolute;top:0;left:0;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ #atlas .node-pulse::before{content:"";position:absolute;inset:-7px;width:14px;height:14px;border-radius:50%;background:#2a92fe;box-shadow:0 0 10px #2a92fe;animation:node-blink 1.4s ease-in-out infinite}
+ @keyframes node-blink{
+  0%,100%{opacity:0;transform:scale(.85)}
+  50%{opacity:.65;transform:scale(1.65)}
+ }
+}

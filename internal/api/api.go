@@ -34,6 +34,7 @@ type Server struct {
 	// backup (e.g. touched by a nightly rsync). Empty hides the label.
 	BackupStamp      string
 	ProcessingStatus func(context.Context) processing.Status
+	LocationMap      func(context.Context, []*library.Photo) (processing.MapData, error)
 	// Web is the embedded front end, served at /.
 	Web fs.FS
 	// Now is replaceable in tests; it decides the Uploads/YYYY/MM folder.
@@ -54,6 +55,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /api/processing/status", s.processingStatus)
+	mux.HandleFunc("GET /api/map", s.locationMap)
 	mux.HandleFunc("GET /api/albums", s.albums)
 	mux.HandleFunc("GET /api/albums/{album}", s.album)
 	mux.HandleFunc("GET /api/photos/{id}/thumb", s.thumb(thumbs.Small))
@@ -284,4 +286,30 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) locationMap(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.LocationMap == nil {
+		writeJSON(w, http.StatusOK, processing.MapData{State: "disabled"})
+		return
+	}
+	key := r.URL.Query().Get("album")
+	var list []*library.Photo
+	if key == "" || key == AllAlbum {
+		list = s.Lib.All()
+	} else {
+		var ok bool
+		list, ok = s.Lib.Photos(key)
+		if !ok {
+			writeError(w, http.StatusNotFound, "album not found")
+			return
+		}
+	}
+	data, err := s.LocationMap(r.Context(), list)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "map unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
 }
