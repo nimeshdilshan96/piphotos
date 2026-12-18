@@ -601,7 +601,6 @@ follow()
     const tagsBox = $('v-tags');
     let index = -1;
     let currentPhoto = null;
-    let editingTag = null;
     let opener = null;
     let largeTimer = 0;
     let spinnerTimer = 0;
@@ -609,162 +608,17 @@ follow()
     let pushed = false;
 
     function clearTags() {
-      editingTag = null;
       tagsBox.hidden = true;
       tagsBox.replaceChildren();
     }
 
-    async function mutateTag(p, body, t) {
-      let res;
-      try {
-        res = await fetch('/api/photos/' + encodeURIComponent(p.id) + '/tags', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-      } catch {
-        if (t === token) showTagError('Could not update tag.');
-        return;
-      }
-      if (t !== token) return;
-      if (!res.ok) {
-        let msg = 'Could not update tag.';
-        try {
-          const err = await res.json();
-          if (err && err.error) msg = err.error;
-        } catch { /* keep generic */ }
-        showTagError(msg);
-        return;
-      }
-      const data = await res.json();
-      if (t !== token) return;
-      const list = Array.isArray(data.tags) ? data.tags : [];
-      editingTag = null;
-      if (list.length) photoTags.set(p.id, new Set(list.map((x) => x.value)));
-      else photoTags.delete(p.id);
-      tagsChecked = 0;
-      renderTags(p, list, t);
-      if (!root.contains(document.activeElement)) {
-        $('v-close').focus({ preventScroll: true });
-      }
-      renderGallery();
-      refresh();
-    }
-
-    function showTagError(msg) {
-      const prev = tagsBox.querySelector('.v-tag-error');
-      if (prev) prev.remove();
-      tagsBox.append(el('span', 'v-tag-error', msg));
-    }
-
-    function renderTags(p, list, t) {
-      if (tagsData.state !== 'ready') {
+    function renderTags(list) {
+      if (tagsData.state !== 'ready' || !list.length) {
         clearTags();
         return;
       }
       tagsBox.hidden = false;
-      const nodes = [];
-      for (const item of list) {
-        if (editingTag === item.value) {
-          const form = el('form', 'v-tag-edit');
-          const input = el('input');
-          input.type = 'text';
-          input.maxLength = 64;
-          input.value = item.value;
-          input.setAttribute('aria-label', 'Rename tag ' + item.value);
-          const save = el('button', null, 'Save');
-          save.type = 'submit';
-          const cancel = el('button', null, 'Cancel');
-          cancel.type = 'button';
-          const cancelRename = () => {
-            const target = item.value;
-            editingTag = null;
-            renderTags(p, list, t);
-            const btn = [...tagsBox.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Rename tag ' + target);
-            (btn || $('v-close')).focus({ preventScroll: true });
-          };
-          cancel.addEventListener('click', cancelRename);
-          input.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              e.stopPropagation();
-              cancelRename();
-            }
-          });
-          form.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const next = input.value.trim();
-            if (!next || next.toLowerCase() === item.value.toLowerCase()) {
-              editingTag = null;
-              renderTags(p, list, t);
-              return;
-            }
-            mutateTag(p, { action: 'rename', value: item.value, newValue: next }, t);
-          });
-          form.append(input, save, cancel);
-          nodes.push(form);
-          requestAnimationFrame(() => input.focus());
-          continue;
-        }
-        const chip = el('span', 'v-tag');
-        chip.dataset.origin = item.origin;
-        chip.dataset.decision = item.decision;
-        const label = el('span', 'v-tag-label', item.value);
-        if (item.origin === 'suggestion' && typeof item.confidence === 'number') {
-          label.append(el('span', 'v-tag-conf', ' ' + Math.round(item.confidence * 100) + '%'));
-        }
-        chip.append(label);
-        if (item.decision === 'pending') {
-          const acc = el('button', null, '✓');
-          acc.type = 'button';
-          acc.setAttribute('aria-label', 'Accept tag ' + item.value);
-          acc.addEventListener('click', () => mutateTag(p, { action: 'accept', value: item.value }, t));
-          const rej = el('button', null, '×');
-          rej.type = 'button';
-          rej.setAttribute('aria-label', 'Reject tag ' + item.value);
-          rej.addEventListener('click', () => mutateTag(p, { action: 'reject', value: item.value }, t));
-          chip.append(acc, rej);
-        } else {
-          const ren = el('button', null, '✎');
-          ren.type = 'button';
-          ren.setAttribute('aria-label', 'Rename tag ' + item.value);
-          ren.addEventListener('click', () => {
-            editingTag = item.value;
-            renderTags(p, list, t);
-          });
-          const rem = el('button', null, '×');
-          rem.type = 'button';
-          rem.setAttribute('aria-label', 'Remove tag ' + item.value);
-          rem.addEventListener('click', () => mutateTag(p, { action: 'remove', value: item.value }, t));
-          chip.append(ren, rem);
-        }
-        nodes.push(chip);
-      }
-      const addForm = el('form', 'v-tag-add');
-      const addInput = el('input');
-      addInput.type = 'text';
-      addInput.maxLength = 64;
-      addInput.placeholder = 'Add tag';
-      addInput.setAttribute('aria-label', 'Add tag');
-      addInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          addInput.blur();
-        }
-      });
-      const addBtn = el('button', null, 'Add');
-      addBtn.type = 'submit';
-      addForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const val = addInput.value.trim();
-        if (!val) return;
-        addInput.value = '';
-        mutateTag(p, { action: 'add', value: val }, t);
-      });
-      addForm.append(addInput, addBtn);
-      nodes.push(addForm);
-      tagsBox.replaceChildren(...nodes);
+      tagsBox.replaceChildren(...list.map((item) => el('span', 'v-tag', item.value)));
     }
 
     async function loadPhotoTags(p, t) {
@@ -775,7 +629,7 @@ follow()
       try {
         const data = await getJSON('/api/photos/' + encodeURIComponent(p.id) + '/tags');
         if (t !== token) return;
-        renderTags(p, Array.isArray(data.tags) ? data.tags : [], t);
+        renderTags(Array.isArray(data.tags) ? data.tags : []);
       } catch {
         if (t === token) clearTags();
       }
@@ -822,7 +676,6 @@ follow()
       index = i;
       const p = state.photos[i];
       currentPhoto = p;
-      editingTag = null;
       $('v-name').textContent = p.name;
       $('v-name').dataset.id = p.id; // lets refresh() find it again
       const dl = $('v-download');
@@ -930,19 +783,10 @@ follow()
       loadPhotoTags(currentPhoto, token);
     }
 
-    const focusables = () => [...root.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled)')]
+    const focusables = () => [...root.querySelectorAll('a[href], button:not(:disabled)')]
       .filter((e) => e.offsetParent !== null);
 
     root.addEventListener('keydown', (e) => {
-      const inInput = e.target && e.target.closest && e.target.closest('input, textarea');
-      if (inInput) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          e.target.blur();
-        }
-        return;
-      }
       if (e.key === 'Escape') { e.preventDefault(); close(); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); show(index - 1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); show(index + 1); }
