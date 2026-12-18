@@ -213,8 +213,10 @@
       row('Oldest waiting job', minutes < 1 ? 'Just queued' :
         minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min');
     }
-    if (status.lastRun) {
-      const run = status.lastRun;
+    const runs = Array.isArray(status.recentRuns) && status.recentRuns.length
+      ? status.recentRuns.slice(0, 3)
+      : (status.lastRun ? [status.lastRun] : []);
+    for (const run of runs) {
       row(run.date, run.completed + ' completed · ' + run.failed + ' failed');
     }
     row('State backup', status.backupConfigured ? jobDate(status.backupAt) : 'Not configured');
@@ -311,12 +313,14 @@
   nav.addEventListener('click',()=>nav.classList.remove('open'))
   nav.querySelector('a').onclick=e=>{
     e.preventDefault()
+    placeReturn=null
     search.value=''
     if(state.album!==ALL)selectAlbum(ALL)
     else renderGallery()
     window.scrollTo(0,0)
   }
   const pip=document.querySelector('#pip'),face=pip.querySelector('#face'),search=document.querySelector('input[type=search]')
+  let placeReturn=null
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const searchHints=['photos','albums','names','dates']
 let hintIndex=0
@@ -423,7 +427,18 @@ function blink(){
 }
 setTimeout(blink,1800)
 follow()
-  search.addEventListener('input',renderGallery)
+  search.addEventListener('input', () => {
+    if (!search.value.trim() && placeReturn) {
+      const ret = placeReturn;
+      placeReturn = null;
+      if (ret.query) search.value = ret.query;
+      renderGallery();
+      requestAnimationFrame(() => window.scrollTo(0, ret.scrollY));
+      return;
+    }
+    if (placeReturn) placeReturn = null;
+    renderGallery();
+  });
   function track(){
     const grid=gallery.firstElementChild
     if(!grid?.classList.contains('grid'))return
@@ -439,7 +454,7 @@ follow()
   window.addEventListener('resize',track)
   function renderGallery(){
     const query=search.value.trim().toLowerCase()
-    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id)].join(' ').toLowerCase().includes(query))
+    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':''].join(' ').toLowerCase().includes(query))
     if($('order').selectedIndex)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
     $('collection').textContent=state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
@@ -1122,12 +1137,20 @@ document.addEventListener('visibilitychange',autoplay)
 still.addEventListener('change',autoplay)
 new ResizeObserver(resize).observe(dialog)
 resize()
-$('.inspect button').onclick=()=>{
+$('.inspect [data-action="show"]').onclick=()=>{
 
  const card=selected.card
  collapse()
  card.scrollIntoView({block:'center'})
  card.focus({preventScroll:true})
+}
+$('.inspect [data-action="filter"]').onclick=()=>{
+ if(!selected?.group?.name)return
+ if(!placeReturn)placeReturn={query:search.value,scrollY}
+ search.value=selected.group.name
+ collapse()
+ renderGallery()
+ window.scrollTo(0,0)
 }
 window.addEventListener('resize',resize)
 document.querySelector('nav a[href="#atlas"]').onclick=e=>{

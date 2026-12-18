@@ -10,10 +10,24 @@ import (
 // MapData intentionally excludes GPS, timestamps and private database IDs.
 // Photo references use the same IDs already visible in the selected gallery.
 type MapData struct {
-	State  string      `json:"state"`
-	Places []MapPlace  `json:"places"`
-	Links  [][2]string `json:"links"`
+	State    string       `json:"state"`
+	Coverage *MapCoverage `json:"coverage,omitempty"`
+	Places   []MapPlace   `json:"places"`
+	Links    [][2]string  `json:"links"`
 }
+
+// MapCoverage summarizes how every active filtered photo maps to place data.
+// All buckets sum to Total without exposing coordinates or filenames.
+type MapCoverage struct {
+	Total       int `json:"total"`
+	Located     int `json:"located"`
+	Pending     int `json:"pending"`
+	NoGPS       int `json:"noGps"`
+	Unsupported int `json:"unsupported"`
+	Invalid     int `json:"invalid"`
+	Unknown     int `json:"unknown"`
+}
+
 type MapPlace struct {
 	Label   string   `json:"label"`
 	Country string   `json:"country"`
@@ -38,7 +52,8 @@ func (s *Service) LocationMap(ctx context.Context, photos []*library.Photo) (Map
  SELECT p.path,p.size,p.mtime_ns,p.taken_ns,
         p.time_source='exif' AND p.utc_offset IS NOT NULL AND count(*) OVER (PARTITION BY p.taken_ns)=1,
         coalesce(a.id,''),coalesce(a.label,''),coalesce(a.country,''),
-        l.gps_state='valid' AND (l.dataset_version IS NULL OR l.dataset_version<>?)
+        l.gps_state='valid' AND (l.dataset_version IS NULL OR l.dataset_version<>?),
+        l.gps_state
  FROM photos p JOIN locations l ON p.id=l.photo AND p.revision=l.revision
  LEFT JOIN places a ON l.dataset_version=? AND a.version=l.dataset_version AND a.id=l.place
  WHERE p.missing_at IS NULL ORDER BY p.taken_ns DESC,p.id DESC`, s.places.version, s.places.version)
@@ -46,15 +61,16 @@ func (s *Service) LocationMap(ctx context.Context, photos []*library.Photo) (Map
 		return MapData{}, err
 	}
 	defer rows.Close()
+	cov := MapCoverage{Total: len(photos)}
 	index := map[string]int{}
 	var prevPhoto, prevPlace string
 	var prevTime int64
 	seen := 0
 	for rows.Next() {
-		var path, id, label, code string
+		var path, id, label, code, gpsState string
 		var size, mtime, taken int64
 		var reliable, pending bool
-		if err := rows.Scan(&path, &size, &mtime, &taken, &reliable, &id, &label, &code, &pending); err != nil {
+		if err := rows.Scan(&path, &size, &mtime, &taken, &reliable, &id, &label, &code, &pending, &gpsState); err != nil {
 			return MapData{}, err
 		}
 		p := visible[path]
@@ -65,6 +81,22 @@ func (s *Service) LocationMap(ctx context.Context, photos []*library.Photo) (Map
 		seen++
 		if pending {
 			out.State = "indexing"
+		}
+		if id != "" {
+			cov.Located++
+		} else if pending {
+			cov.Pending++
+		} else {
+			switch gpsState {
+			case "missing":
+				cov.NoGPS++
+			case "unsupported":
+				cov.Unsupported++
+			case "invalid", "unreadable":
+				cov.Invalid++
+			default:
+				cov.Unknown++
+			}
 		}
 		if id == "" {
 			prevPhoto = ""
@@ -90,7 +122,9 @@ func (s *Service) LocationMap(ctx context.Context, photos []*library.Photo) (Map
 		prevPhoto, prevPlace, prevTime = p.ID, id, taken
 	}
 	if seen < len(photos) {
+		cov.Pending += len(photos) - seen
 		out.State = "indexing"
 	}
+	out.Coverage = &cov
 	return out, rows.Err()
 }

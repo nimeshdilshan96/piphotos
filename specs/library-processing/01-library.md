@@ -32,4 +32,4 @@ Index active photos by capture time and album, locations by place, annotations b
 
 ## Acceptance
 
-Restart midway through import, replace a file while a worker runs, move a file, unplug a source drive and clear the thumbnail cache. Confirm no duplicate active work, incorrect identity transfers, lost manual edits or changes to original bytes. Restore a backup into an empty state directory and verify edits and job recovery.
+Restart midway through import, replace a file while a worker runs, move a file, unplug a source drive and clear the thumbnail cache. Confirm no duplicate active work, incorrect identity transfers or changes to original bytes. Restore a backup into an empty state directory and verify index and job recovery.

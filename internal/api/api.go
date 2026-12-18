@@ -294,7 +294,8 @@ func (s *Server) locationMap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, processing.MapData{State: "disabled"})
 		return
 	}
-	key := r.URL.Query().Get("album")
+	q := r.URL.Query()
+	key := q.Get("album")
 	var list []*library.Photo
 	if key == "" || key == AllAlbum {
 		list = s.Lib.All()
@@ -305,6 +306,38 @@ func (s *Server) locationMap(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "album not found")
 			return
 		}
+	}
+	fromStr, toStr := q.Get("from"), q.Get("to")
+	var fromTime, toTime time.Time
+	var err error
+	if fromStr != "" {
+		if fromTime, err = time.ParseInLocation("2006-01-02", fromStr, time.Local); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid date range")
+			return
+		}
+	}
+	if toStr != "" {
+		if toTime, err = time.ParseInLocation("2006-01-02", toStr, time.Local); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid date range")
+			return
+		}
+	}
+	if fromStr != "" && toStr != "" && fromTime.After(toTime) {
+		writeError(w, http.StatusBadRequest, "invalid date range")
+		return
+	}
+	if fromStr != "" || toStr != "" {
+		filtered := make([]*library.Photo, 0, len(list))
+		for _, p := range list {
+			if fromStr != "" && p.Taken.Before(fromTime) {
+				continue
+			}
+			if toStr != "" && !p.Taken.Before(toTime.AddDate(0, 0, 1)) {
+				continue
+			}
+			filtered = append(filtered, p)
+		}
+		list = filtered
 	}
 	data, err := s.LocationMap(r.Context(), list)
 	if err != nil {

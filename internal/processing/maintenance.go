@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,10 +30,13 @@ func (s *Service) maintain(ctx context.Context, w window) error {
 		return nil
 	}
 	now := time.Now()
+	backupState := "unconfigured"
 	if s.cfg.Backup != "" {
 		if err := s.backup(ctx, w.start.Weekday() == time.Sunday); err != nil {
+			backupState = "failed"
 			s.recordError("backup", err)
 		} else {
+			backupState = "ok"
 			s.recordError("backup", nil)
 		}
 	}
@@ -51,7 +55,8 @@ func (s *Service) maintain(ctx context.Context, w window) error {
 	if err := s.expirePreviews(ctx, now); err != nil {
 		return err
 	}
-	return transaction(ctx, s.db.write, func(tx *sql.Tx) error {
+	var completed, failed int
+	err := transaction(ctx, s.db.write, func(tx *sql.Tx) error {
 		// Expire old derived contributions for confirmed missing files.
 		// Any manual record keeps the corresponding photo identity.
 		if _, err := tx.ExecContext(ctx, `
@@ -63,13 +68,20 @@ func (s *Service) maintain(ctx context.Context, w window) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM runs WHERE start_at<?", w.start.AddDate(0, 0, -30).Unix()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE runs SET maintenance_at=?,
 			   completed=(SELECT count(*) FROM jobs WHERE status='completed' AND finished_at>=start_at AND finished_at<end_at),
 			   failed=(SELECT count(*) FROM jobs WHERE status='failed' AND finished_at>=start_at AND finished_at<end_at)
-			WHERE date=?`, now.Unix(), day)
-		return err
+			WHERE date=?`, now.Unix(), day); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT completed,failed FROM runs WHERE date=?", day).Scan(&completed, &failed)
 	})
+	if err != nil {
+		return err
+	}
+	log.Printf("processing: nightly_report date=%s completed=%d failed=%d backup=%s", day, completed, failed, backupState)
+	return nil
 }
 
 func (s *Service) removeTemps(now time.Time) error {

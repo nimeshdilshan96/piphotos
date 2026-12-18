@@ -35,8 +35,9 @@ type Status struct {
 	ProcessedLastHour  int         `json:"processedLastHour"`
 	ActivePhotos       int         `json:"activePhotos"`
 	Jobs               []JobCount  `json:"jobs"`
-	Storage            []Volume    `json:"storage"`
-	LastRun            *RunSummary `json:"lastRun,omitempty"`
+	Storage            []Volume     `json:"storage"`
+	LastRun            *RunSummary  `json:"lastRun,omitempty"`
+	RecentRuns         []RunSummary `json:"recentRuns,omitempty"`
 }
 
 func (s *Service) Status(ctx context.Context) Status {
@@ -123,13 +124,24 @@ func (s *Service) readStatus(ctx context.Context, now time.Time, out *Status) er
 	if err := s.db.read.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE status='completed' AND finished_at>=?", now.Add(-time.Hour).Unix()).Scan(&out.ProcessedLastHour); err != nil {
 		return err
 	}
-	var r RunSummary
-	err = s.db.read.QueryRowContext(ctx, "SELECT date,completed,failed FROM runs WHERE maintenance_at IS NOT NULL ORDER BY date DESC LIMIT 1").
-		Scan(&r.Date, &r.Completed, &r.Failed)
-	if err == nil {
-		out.LastRun = &r
-	} else if err != sql.ErrNoRows {
+	runRows, err := s.db.read.QueryContext(ctx, "SELECT date,completed,failed FROM runs WHERE maintenance_at IS NOT NULL ORDER BY date DESC LIMIT 7")
+	if err != nil {
 		return err
+	}
+	defer runRows.Close()
+	for runRows.Next() {
+		var r RunSummary
+		if err := runRows.Scan(&r.Date, &r.Completed, &r.Failed); err != nil {
+			return err
+		}
+		out.RecentRuns = append(out.RecentRuns, r)
+	}
+	if err := runRows.Err(); err != nil {
+		return err
+	}
+	if len(out.RecentRuns) > 0 {
+		first := out.RecentRuns[0]
+		out.LastRun = &first
 	}
 	return nil
 }
