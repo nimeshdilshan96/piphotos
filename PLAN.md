@@ -1,5 +1,7 @@
 # PiPhotos — Lightweight Photo Server for Raspberry Pi
 
+> Historical v1 design. See the [current guides](README.md#guides) for shipped behavior, including optional SQLite processing and the location map.
+
 ## Goal
 
 Build a small, self-contained photo server that runs on a Raspberry Pi with 1 GB RAM. It lets anyone on the home network open a web page, browse all photos stored in a folder on the Pi as a thumbnail grid, open a photo full-size, and upload new photos from a phone or laptop browser.

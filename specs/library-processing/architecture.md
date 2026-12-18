@@ -1,6 +1,6 @@
 # PiPhotos worker architecture
 
-**Implementation on `feature/library-workers` · 17 December 2026**
+**Implementation through PR #8 · December 2026**
 
 PiPhotos runs one scheduler inside the Go web service. It claims one durable job at a time so a 1 GB Pi can keep serving the gallery. The existing thumbnail pool handles image decoding for both browsing and background work. SQLite stores progress across restarts. The default installation keeps processing off.
 
@@ -42,7 +42,7 @@ The [job handlers](../../internal/processing/jobs.go) implement four durable job
 | --- | --- | --- |
 | `preview` | Small preview generation enabled (`PIPHOTOS_PREGEN=true`), daytime or overnight outside maintenance | Versioned sRGB grid JPEG. Viewer images are requested on demand. |
 | `duplicates` | Overnight. Equal-size candidates trigger exact checks. Small preview generation also enables perceptual checks. | SHA-256 confirms identical content. Perceptual checks compare up to 2,048 other fingerprints and keep up to 32 matches within six bit differences. Candidates never cause file deletion. |
-| `places` | Valid GPS, overnight. Uses the [embedded dataset](../../internal/processing/data/README.md) by default. | Offline country lookup and nearest eligible city, normally within 25 km. A city match is approximate. Custom files require a matching checksum. |
+| `places` | Valid GPS, overnight. Uses the [embedded dataset](../../internal/processing/data/README.md) by default. | Offline country lookup with a [2 km coastal fallback](../../internal/processing/data/README.md) and nearest eligible city, normally within 25 km. A city match is approximate. Custom files require a matching checksum. |
 | `tags` | Overnight, opt-in. A fully unconfigured installation creates no tag jobs. | A pinned local classifier reads a bounded preview and returns up to five retained suggestions. No model ships with the app. See the [provider contract](06-worker-implementation.md#optional-tag-provider-contract). |
 
 For example, an evening upload with valid GPS and a unique file size can receive a preview immediately. With default preview generation, the next nightly window can compute its perceptual fingerprint. The location job uses the bundled snapshot unless overridden. With tagging unconfigured, there is no tag job to wait for.
@@ -107,4 +107,4 @@ Nightly maintenance checkpoints SQLite, cleans abandoned temporary files, retain
 
 ## Validation scope
 
-The [100-photo ARM64 pilot](07-pi-pilot.md) exercised process interruption, automatic recovery, preview repair, backup restoration and foreground priority in isolation. It used shifted windows. A physical reboot, a complete unattended night and a full-library run on production storage remain unverified. The pilot did not enable processing on the live service.
+The [100-photo ARM64 pilot](07-pi-pilot.md) exercised process interruption, automatic recovery, preview repair, backup restoration and foreground priority in isolation. It used shifted windows. The subsequent [production run](08-production-results.md) indexed 4,919 photos and completed all 4,280 eligible place jobs. Physical reboot and a complete unattended night remain outside these checks. See the [deployment guide](../operations/deployment.md) for release verification.

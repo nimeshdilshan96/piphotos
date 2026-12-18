@@ -2,6 +2,8 @@
 
 This is a work plan for the processing layer. The location graph UI, search filters, owner accounts and People review screens have separate release gates in [the delivery plan](05-delivery.md).
 
+For shipped workers see the [architecture](architecture.md). Offline places now use bundled data by default. The [gallery](../frontend/README.md) includes a working map and place search.
+
 ## Build order
 
 1. **Persist the queue.** Use a local SQLite database outside the photos and cache directories. Preserve the existing five-minute reconciliation, immediate upload indexing and on-demand thumbnails. A scan or upload should hand work off without waiting for expensive decoding. Key each task by source revision and processor version.
