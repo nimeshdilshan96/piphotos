@@ -27,6 +27,7 @@
         <span class="upload-text">Upload</span>
         <input id="file-input" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif">
       </label></div><p id="backup" hidden></p>
+<button id="duplicates-btn" class="dup-trigger" type="button" hidden>Duplicates</button>
 <label>Photos per row<select id="columns"><option>3</option><option>4</option><option selected>6</option><option>8</option></select></label>
 <label>Date order<select id="order"><option>Newest first</option><option>Oldest first</option></select></label>
 <details id="processing">
@@ -54,6 +55,14 @@
 <div class="inspect" hidden><img alt=""><div><span></span><small></small><div class="inspect-actions"><button type="button" data-action="show">Show in Photos ↗</button><button type="button" data-action="filter">Filter place</button></div></div></div>
 
 </dialog></div><h2 id="products"></h2><div id="gallery" aria-live="polite" aria-busy="true"></div></main>
+<dialog id="duplicates-dialog" aria-labelledby="dup-title">
+  <div class="dup-head">
+    <h2 id="dup-title">Possible duplicates</h2>
+    <button id="dup-close" type="button">Close</button>
+  </div>
+  <p class="dup-note">Read-only review. Original files are never removed.</p>
+  <div id="dup-list"></div>
+</dialog>
 </div>
 
 <div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-labelledby="v-name" hidden>
@@ -67,6 +76,7 @@
       <span class="visually-hidden">Loading</span>
     </span>
   </div>
+  <div class="v-tags" id="v-tags" hidden aria-label="Photo tags"></div>
   <div class="v-strip" id="v-strip" aria-label="Nearby photos"></div>
 </div>
 

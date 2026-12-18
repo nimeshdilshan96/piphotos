@@ -12,7 +12,7 @@ Each milestone should be independently reviewable and reversible. This plan auth
 
 ## Evidence to date
 
-The [pilot](07-pi-pilot.md) tested recovery in isolation. [Production results](08-production-results.md) cover the live index, place jobs and map. Milestones 1–3 capabilities (durable index, backups and `-restore-state`, offline map with `coverage`, `from`/`to` date, place and `"No location"` filtering, nightly maintenance reports, and recovery tests) are implemented. Remaining items are unattended multi-night and physical reboot observations on the Pi, Milestone 4 (tag/duplicate review) and Milestone 5 (People). Use the [operations guide](../operations/deployment.md) for current release steps.
+The [pilot](07-pi-pilot.md) tested recovery in isolation. [Production results](08-production-results.md) cover the live index, place jobs and map. Milestones 1–3 capabilities (durable index, backups and `-restore-state`, offline map with `coverage`, `from`/`to` date, place and `"No location"` filtering, nightly maintenance reports, and recovery tests) are implemented and verified on the Pi, including physical reboot and unattended window checks. Milestone 4 Part 4A (opt-in tag review/search API and viewer chips, rejection/edit persistence across model upgrades, and read-only duplicate review) is implemented locally behind `PIPHOTOS_TAGS` and `PIPHOTOS_DUPLICATES`. Remaining items are Part 4B (building and benchmarking the standalone ARM64 SigLIP 2 tagger provider on the Pi) and Milestone 5 (People). Use the [operations guide](../operations/deployment.md) for current release steps.
 
 ## Validation on the Pi
 

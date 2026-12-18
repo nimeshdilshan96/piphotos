@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -35,6 +36,10 @@ type Server struct {
 	BackupStamp      string
 	ProcessingStatus func(context.Context) processing.Status
 	LocationMap      func(context.Context, []*library.Photo) (processing.MapData, error)
+	Tags             func(context.Context, []*library.Photo) (processing.TagsData, error)
+	PhotoTags        func(context.Context, *library.Photo) ([]processing.PhotoTag, error)
+	UpdatePhotoTag   func(context.Context, *library.Photo, processing.TagAction) ([]processing.PhotoTag, error)
+	Duplicates       func(context.Context, []*library.Photo) (processing.DuplicatesData, error)
 	// Web is the embedded front end, served at /.
 	Web fs.FS
 	// Now is replaceable in tests; it decides the Uploads/YYYY/MM folder.
@@ -56,8 +61,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /api/processing/status", s.processingStatus)
 	mux.HandleFunc("GET /api/map", s.locationMap)
+	mux.HandleFunc("GET /api/tags", s.tags)
+	mux.HandleFunc("GET /api/duplicates", s.duplicates)
 	mux.HandleFunc("GET /api/albums", s.albums)
 	mux.HandleFunc("GET /api/albums/{album}", s.album)
+	mux.HandleFunc("GET /api/photos/{id}/tags", s.photoTags)
+	mux.HandleFunc("POST /api/photos/{id}/tags", s.updatePhotoTag)
 	mux.HandleFunc("GET /api/photos/{id}/thumb", s.thumb(thumbs.Small))
 	mux.HandleFunc("GET /api/photos/{id}/large", s.thumb(thumbs.Large))
 	mux.HandleFunc("GET /api/photos/{id}/original", s.original)
@@ -342,6 +351,122 @@ func (s *Server) locationMap(w http.ResponseWriter, r *http.Request) {
 	data, err := s.LocationMap(r.Context(), list)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "map unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) albumList(w http.ResponseWriter, key string) ([]*library.Photo, bool) {
+	if key == "" || key == AllAlbum {
+		return s.Lib.All(), true
+	}
+	list, ok := s.Lib.Photos(key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "album not found")
+		return nil, false
+	}
+	return list, true
+}
+
+func (s *Server) tags(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.Tags == nil {
+		writeJSON(w, http.StatusOK, processing.TagsData{State: "disabled", Tags: []processing.TagSummary{}})
+		return
+	}
+	list, ok := s.albumList(w, r.URL.Query().Get("album"))
+	if !ok {
+		return
+	}
+	data, err := s.Tags(r.Context(), list)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "tags unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) photoTags(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.PhotoTags == nil {
+		writeError(w, http.StatusNotFound, "tags disabled")
+		return
+	}
+	p, ok := s.photo(w, r)
+	if !ok {
+		return
+	}
+	tags, err := s.PhotoTags(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "tags unavailable")
+		return
+	}
+	if tags == nil {
+		tags = []processing.PhotoTag{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Photo string                `json:"photo"`
+		Tags  []processing.PhotoTag `json:"tags"`
+	}{p.ID, tags})
+}
+
+func (s *Server) updatePhotoTag(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.UpdatePhotoTag == nil {
+		writeError(w, http.StatusNotFound, "tags disabled")
+		return
+	}
+	p, ok := s.photo(w, r)
+	if !ok {
+		return
+	}
+	var req processing.TagAction
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid tag request")
+		return
+	}
+	tags, err := s.UpdatePhotoTag(r.Context(), p, req)
+	switch {
+	case errors.Is(err, processing.ErrInvalidTag):
+		writeError(w, http.StatusBadRequest, "invalid tag")
+		return
+	case errors.Is(err, processing.ErrInvalidTagAction):
+		writeError(w, http.StatusBadRequest, "invalid tag action")
+		return
+	case errors.Is(err, processing.ErrTagNotFound):
+		writeError(w, http.StatusNotFound, "tag not found")
+		return
+	case errors.Is(err, processing.ErrPhotoNotIndexed):
+		writeError(w, http.StatusConflict, "photo not indexed")
+		return
+	case errors.Is(err, processing.ErrSourceUnavailable), err != nil:
+		writeError(w, http.StatusServiceUnavailable, "tags unavailable")
+		return
+	}
+	if tags == nil {
+		tags = []processing.PhotoTag{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Photo string                `json:"photo"`
+		Tags  []processing.PhotoTag `json:"tags"`
+	}{p.ID, tags})
+}
+
+func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.Duplicates == nil {
+		writeJSON(w, http.StatusOK, processing.DuplicatesData{State: "disabled", Groups: []processing.DuplicateGroup{}})
+		return
+	}
+	list, ok := s.albumList(w, r.URL.Query().Get("album"))
+	if !ok {
+		return
+	}
+	data, err := s.Duplicates(r.Context(), list)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "duplicates unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, data)

@@ -76,8 +76,14 @@ func (s *Service) execute(ctx context.Context, j *work) result {
 			for _, tag := range tags {
 				if _, err := tx.ExecContext(ctx, `
 					INSERT INTO annotations(photo,revision,origin,model,vocabulary,value,confidence)
-					VALUES(?,?,'suggestion',?,'1',?,?) ON CONFLICT DO NOTHING`,
-					j.photo, j.revision, j.version, tag.value, tag.confidence); err != nil {
+					SELECT ?,?,'suggestion',?,'1',?,?
+					WHERE NOT EXISTS (
+						SELECT 1 FROM annotations
+						WHERE photo=? AND revision=? AND value=? AND decision='rejected'
+					)
+					ON CONFLICT DO NOTHING`,
+					j.photo, j.revision, j.version, tag.value, tag.confidence,
+					j.photo, j.revision, tag.value); err != nil {
 					return err
 				}
 			}

@@ -139,6 +139,14 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 	if jobs != nil && os.Getenv("PIPHOTOS_MAP") == "true" {
 		srv.LocationMap = jobs.LocationMap
 	}
+	if jobs != nil && os.Getenv("PIPHOTOS_TAGS") == "true" {
+		srv.Tags = jobs.Tags
+		srv.PhotoTags = jobs.PhotoTags
+		srv.UpdatePhotoTag = jobs.UpdatePhotoTag
+	}
+	if jobs != nil && os.Getenv("PIPHOTOS_DUPLICATES") == "true" {
+		srv.Duplicates = jobs.Duplicates
+	}
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           api.Logging(srv.Handler()),

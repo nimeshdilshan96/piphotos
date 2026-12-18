@@ -514,3 +514,45 @@ nav>*:hover{color:black}
 #gallery{position:relative}
 .map-spotlight{position:absolute;inset:0 auto auto 0;pointer-events:none;background:var(--surface-2);overflow:hidden}
 .map-spotlight img{display:block;width:100%;height:100%;object-fit:cover}
+
+/* Reviewed tags inside the viewer */
+.v-tags{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;max-width:min(880px,100%);margin:0 auto;padding:2px 4px;font-size:12px}
+.v-tags[hidden]{display:none}
+.v-tag{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:2px 4px 2px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.38);background:rgba(255,255,255,.16);color:#fff;max-width:100%}
+.v-tag[data-decision="pending"]{border-style:dashed;border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.07);color:#f0f0f0}
+.v-tag-label{overflow-wrap:anywhere;line-height:1.2}
+.v-tag-conf{opacity:.72;font-variant-numeric:tabular-nums;margin-left:2px}
+.v-tag button{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 4px;border:0;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;font:inherit;line-height:1;cursor:pointer}
+.v-tag button:hover,.v-tag button:focus-visible{background:rgba(255,255,255,.32);outline:1px solid #fff}
+.v-tag-edit,.v-tag-add{display:inline-flex;align-items:center;gap:4px;max-width:100%}
+.v-tag-edit input,.v-tag-add input{min-width:0;width:118px;max-width:44vw;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.4);background:rgba(0,0,0,.35);color:#fff;font:inherit}
+.v-tag-edit input::placeholder,.v-tag-add input::placeholder{color:rgba(255,255,255,.68)}
+.v-tag-edit input:focus,.v-tag-add input:focus{outline:2px solid var(--accent);border-color:transparent}
+.v-tag-edit button,.v-tag-add button{height:28px;padding:0 10px;border:1px solid rgba(255,255,255,.38);border-radius:999px;background:rgba(255,255,255,.16);color:#fff;font:inherit;cursor:pointer}
+.v-tag-edit button:hover,.v-tag-add button:hover,.v-tag-edit button:focus-visible,.v-tag-add button:focus-visible{background:rgba(255,255,255,.3)}
+.v-tag-error{width:100%;text-align:center;color:#ffd0c2;font-size:12px}
+
+/* Read-only duplicate review dialog */
+.dup-trigger{display:inline-flex;align-items:center;justify-content:center;width:100%;min-height:34px;margin:0 0 14px;padding:6px 12px;border:1px solid #ddd;border-radius:9px;background:#f5f5f3;color:#111;font:inherit;cursor:pointer}
+.dup-trigger:hover,.dup-trigger:focus-visible{background:#e9e9e6}
+#duplicates-dialog{width:min(820px,94vw);max-height:85dvh;padding:18px;border:1px solid #ddd;border-radius:16px;background:#fff;color:#111;box-shadow:0 12px 36px rgba(0,0,0,.18);overflow:auto}
+#duplicates-dialog::backdrop{background:rgba(0,0,0,.38);backdrop-filter:blur(2px)}
+.dup-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dup-head h2{margin:0;font-size:18px;font-weight:600}
+.dup-head button{min-height:32px;padding:0 12px;border:1px solid #ddd;border-radius:999px;background:#f5f5f3;color:#111;font:inherit;cursor:pointer}
+.dup-head button:hover,.dup-head button:focus-visible{background:#e9e9e6}
+.dup-note{margin:8px 0 16px;font-size:13px;color:#575e66}
+.dup-empty{margin:16px 0;color:#575e66}
+.dup-group{padding:14px 0;border-top:1px solid #e6e6e4}
+.dup-badge{display:inline-block;margin:0 0 10px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:500;background:#ececea;color:#222}
+.dup-badge[data-method="exact"]{background:#dbeaff;color:#0e4f96}
+.dup-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr));gap:12px}
+.dup-card{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid #e6e6e4;border-radius:10px;background:#fafaf9;color:#111;text-align:left;font:inherit;cursor:pointer;min-width:0}
+.dup-card:hover,.dup-card:focus-visible{border-color:#2a92fe;background:#f2f7ff}
+.dup-card img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:#eee}
+.dup-card-name{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dup-card-meta{font-size:12px;color:#575e66;overflow-wrap:anywhere}
+@media(max-width:480px){
+  .v-tag-edit input,.v-tag-add input{width:96px}
+  #duplicates-dialog{padding:14px}
+}
