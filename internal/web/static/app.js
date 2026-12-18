@@ -792,11 +792,89 @@ const points=[],groups=[],links=[],all=[]
 const left=-1.5,right=1.5,top=-1.05,bottom=1.05
 const place=p=>p.group.name
 const crossCountry=(a,b)=>a.country!==b.country
+// Relax once per data change. Keep neighbours close and leave room between countries.
+function arrangePlaces(){
+ if(groups.length<8)return
+ const countries=new Map()
+ for(const g of groups){
+  if(!countries.has(g.country))countries.set(g.country,[])
+  countries.get(g.country).push(g)
+ }
+ const spacing=Math.min(.36,1.08/Math.sqrt(groups.length))
+ const edges=links.filter(([a,b])=>a.list&&b.list&&!crossCountry(a,b))
+ for(let step=0;step<120;step++){
+  for(const members of countries.values()){
+   const cx=members.reduce((v,g)=>v+g.x,0)/members.length
+   const cy=members.reduce((v,g)=>v+g.y,0)/members.length
+   for(const g of members){
+    g.x+=(cx-g.x)*.06-g.x*.012
+    g.y+=(cy-g.y)*.06-g.y*.025
+   }
+  }
+  function move(a,b,strength){
+   const dx=(b.x-a.x)*strength,dy=(b.y-a.y)*strength
+   a.x+=dx;a.y+=dy;b.x-=dx;b.y-=dy
+  }
+  for(const [a,b] of edges)move(a,b,.045)
+  for(let i=0;i<groups.length;i++){
+   const a=groups[i]
+   for(let j=0;j<i;j++){
+    const b=groups[j],d=Math.hypot(a.x-b.x,a.y-b.y)||.0001
+    const gap=spacing*(crossCountry(a,b)?1.85:1)
+    if(d<gap)move(a,b,.42*(1-gap/d))
+   }
+  }
+ }
+ const sx=.98/Math.max(.1,...groups.map(g=>Math.abs(g.x)))
+ const sy=.66/Math.max(.1,...groups.map(g=>Math.abs(g.y)))
+ for(const g of groups){
+  for(const p of g.list.slice(1)){
+   p.x=g.x*sx+(p.x-g.x)*.42
+   p.y=g.y*sy+(p.y-g.y)*.42
+  }
+  g.x*=sx;g.y*=sy
+ }
+}
+// Cover the first two columns and rows without reordering the gallery.
+const spotlight=document.createElement('div')
+spotlight.className='map-spotlight'
+spotlight.setAttribute('aria-hidden','true')
+let idleTimer,previewPoint
+function resetSpotlight(){
+ clearTimeout(idleTimer)
+ spotlight.remove()
+ previewPoint=null
+ idleTimer=setTimeout(showSpotlight,5000)
+}
+function showSpotlight(){
+ const point=points[cycle],grid=gallery.firstElementChild
+ if(!point||!inView||document.hidden||still.matches||mobile.matches||scrollY>1||
+    hover||drag||dialog.matches(':modal')||!document.getElementById('viewer').hidden||
+    search.value||search===document.activeElement||gallery.contains(document.activeElement)||
+    document.querySelector('#settings[aria-expanded=true]')||!grid?.classList.contains('grid'))return
+ const end=grid.children[Number(columns.value)+1]
+ if(!end||end.offsetTop===grid.firstChild.offsetTop||!point.img.src)return
+ const start=grid.firstChild.getBoundingClientRect(),last=end.getBoundingClientRect()
+ const img=new Image()
+ previewPoint=point
+ img.onload=()=>{
+  if(previewPoint!==point||img.naturalWidth<=1)return
+  spotlight.style.width=last.right-start.left+'px'
+  spotlight.style.height=last.bottom-start.top+'px'
+  spotlight.replaceChildren(img)
+  gallery.append(spotlight)
+  img.animate([{opacity:0},{opacity:1}],{duration:400})
+ }
+ img.src=point.img.src
+}
+for(const event of ['pointermove','pointerdown','keydown','wheel','scroll','resize','focusin','input']){
+ window.addEventListener(event,resetSpotlight,{passive:true})
+}
 function update(cards,data){
+ resetSpotlight()
  points.length=groups.length=links.length=all.length=0
  cycle=elapsed=0
- hover=selected=shown=null
- tip.hidden=true
+ hover=selected=null
  $('.inspect').hidden=true
  const visible=new Map(cards.map(card=>[card.dataset.id,card]))
  const buckets=(data.places||[]).map(p=>({
@@ -835,6 +913,7 @@ function update(cards,data){
   const key=[groups.indexOf(a),groups.indexOf(b)].sort().join(':')
   if(!pairs.has(key)){links.push([a,b]);pairs.add(key)}
  }
+ arrangePlaces()
  all.push(...points)
  const empty={disabled:'Location sharing is off',unavailable:'Locations unavailable',indexing:'Indexing locations…',loading:'Loading locations…'}
  $('#stats').textContent=located?located+' of '+cards.length+' photos · '+buckets.length+(buckets.length===1?' place':' places'):empty[data.state]||'No matching locations'
@@ -843,6 +922,7 @@ function update(cards,data){
 let seed=17
 function rand(){seed=seed*16807%2147483647;return seed/2147483647}
 
+const labelFont='400 13px '+getComputedStyle(document.body).fontFamily
 let w,h,scale,scaleX,zoom=1,yaw=0,tilt=0,selected,hover,drag
 // Scale particle density and padding with the current set of projected locations.
 function buildDust(x0,x1,y0,y1){
@@ -882,54 +962,7 @@ pulse.className='node-pulse'
 pulse.setAttribute('aria-hidden','true')
 pulse.hidden=true
 canvas.after(pulse)
-const tip=document.createElement('div')
-tip.className='pin-tip'
-tip.hidden=true
-tip.innerHTML='<img alt=""><div><span></span><small></small></div>'
-dialog.append(tip)
-let shown,cycle=0,elapsed=0
-let tipX=0,tipY=0,tipLeft=false,travel=null
-function tooltip(p){
- const entering=tip.hidden
- tip.hidden=!p
- if(!p){travel=null;return}
- const changed=shown!==p
- if(changed){
-  shown=p
-  const img=tip.querySelector('img')
-  img.hidden=!p.img.src
-  img.src=p.img.src
-  tip.querySelector('span').textContent=p.card.dataset.date
-  tip.querySelector('small').textContent=place(p)
-  if(!still.matches){
-   for(const child of tip.children){
-    child.getAnimations().forEach(a=>a.cancel())
-    child.animate([{opacity:.35},{opacity:1}],{duration:220,easing:'ease-out'})
-   }
-  }
- }
- const tw=tip.offsetWidth,th=tip.offsetHeight
- // Keep the same side through center crossings. Switch only near an edge.
- const safeLeft=Math.min(355,w-tw-10)
- const room=tw+30
- const wasLeft=tipLeft
- if(p.u<safeLeft+room)tipLeft=false
- else if(entering)tipLeft=p.u>w/2
- else if(p.u<room-8&&w-p.u>=room+8)tipLeft=false
- else if(w-p.u<room-8&&p.u>=room+8)tipLeft=true
- const x=Math.max(safeLeft,Math.min(w-tw-5,tipLeft?p.u-tw-25:p.u+25))
- const y=Math.max(6,Math.min(h-th-6,p.v-th/2))
- const now=performance.now()
- if(entering||still.matches)travel=null
- else if(changed||wasLeft!==tipLeft)travel={x:tipX,y:tipY,start:now,duration:hover?240:520}
- // Ease toward a moving destination, then follow the dot without any lag.
- let t=travel?Math.min(1,(now-travel.start)/travel.duration):1
- if(t>=1)travel=null
- t=t*t*(3-2*t)
- tipX=travel?travel.x+(x-travel.x)*t:x
- tipY=travel?travel.y+(y-travel.y)*t:y
- tip.style.transform='translate3d('+tipX+'px,'+tipY+'px,0)'
-}
+let cycle=0,elapsed=0
 let panX=0,panY=0
 function draw(dt=0){
  ctx.clearRect(0,0,w,h)
@@ -940,7 +973,7 @@ function draw(dt=0){
   const target=points[cycle]
   const smooth=still.matches?1:1-Math.exp(-4.2*dt)
   if(!hover&&!drag){
-   panX+=((w/2-target.u)*.58+w*.12-panX)*smooth
+   panX+=((w/2-target.u)*.62+w*.15-panX)*smooth
    panY+=((h/2-target.v)*.85-panY)*smooth
   }
   for(const p of all){p.u+=panX;p.v+=panY}
@@ -954,35 +987,47 @@ function draw(dt=0){
  const bright=a===hover||b===hover||b===focus||a===focus?.group||b===focus?.group
  ctx.strokeStyle='#2A92FE'
  const international=crossCountry(a,b)
- ctx.lineWidth=international?2:bright?1.55:1.1
+ ctx.globalAlpha=bright?.85:international?.16:.34
+ ctx.lineWidth=bright?1.45:.95
  ctx.beginPath()
  ctx.moveTo(a.u,a.v)
  if(international){
   const dx=b.u-a.u,dy=b.v-a.v
   // Keep the arc on the same side throughout the rotation.
-  const bend=(a.x<b.x?-1:1)*Math.min(.52,h*.46/Math.max(1,Math.hypot(dx,dy)))
+  const bend=(a.x<b.x?-1:1)*Math.min(.32,h*.32/Math.max(1,Math.hypot(dx,dy)))
   ctx.quadraticCurveTo((a.u+b.u)/2-dy*bend,(a.v+b.v)/2+dx*bend,b.u,b.v)
  }else ctx.lineTo(b.u,b.v)
  ctx.stroke()
  }
+ ctx.globalAlpha=1
  for(const p of all){
- const big=p===focus||(!compact&&p===hover),r=big?6:p.list?5:3.6
- ctx.shadowColor=p.color;ctx.shadowBlur=big?10:3
+ const big=p===focus||(!compact&&p===hover),r=big?6:p.list?3.9:2.3
+ ctx.shadowColor=p.color;ctx.shadowBlur=big?10:0
  ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.u,p.v,r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0
- ctx.strokeStyle=p.color+'55';ctx.lineWidth=1;ctx.beginPath();ctx.arc(p.u,p.v,r+3,0,Math.PI*2);ctx.stroke()
- if(p.list){ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(p.u,p.v,2,0,7);ctx.fill()}
+ if(p.list){ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(p.u,p.v,1.4,0,7);ctx.fill()}
  }
- if(compact){tooltip(visible(focus)?focus:null);return}
- ctx.font='11px Menlo,monospace'
+ ctx.font=labelFont
  const labels=[]
- for(const g of [...new Set([hover?.group,selected?.group,...groups])]){
- if(!g)continue
- const text=g.name+(' · '+g.cards.length),x=g.u>w*.62?g.u-ctx.measureText(text).width-13:g.u+13
- const width=ctx.measureText(text).width
- if(labels.some(l=>Math.abs(l.y-g.v)<18&&x<l.end&&x+width>l.x))continue
- labels.push({x:x-5,end:x+width+5,y:g.v})
- ctx.fillStyle='#f9f9f8df';ctx.fillRect(x-3,g.v-23,ctx.measureText(text).width+6,16)
- ctx.fillStyle=g.color;ctx.fillText(text,x,g.v-11)
+ // Give the active place first choice of space in the smaller header.
+ const active=hover||focus
+ const inset=compact?Math.min(335,w*.4):0
+ const limit=compact?Math.max(3,Math.floor((w-inset)/120)):Infinity
+ for(const g of new Set([active?.group,selected?.group,...groups])){
+  if(labels.length>=limit)break
+  if(!g)continue
+  const anchor=compact&&active?.group===g?active:g
+  const {u,v}=anchor
+  if(compact&&(!visible(anchor)||u<inset))continue
+  const text=g.name+' · '+g.cards.length
+  const width=ctx.measureText(text).width
+  let x=u>w*.62?u-width-13:u+13
+  if(compact&&x<inset)x=u+13
+  if(compact&&(x+width>w-5||v<24))continue
+  if(labels.some(l=>Math.abs(l.y-v)<18&&x<l.end&&x+width>l.x))continue
+  if(compact&&g!==active?.group&&all.some(p=>p.u>x-8&&p.u<x+width+8&&p.v>v-28&&p.v<v-2))continue
+  labels.push({x:x-5,end:x+width+5,y:v})
+  ctx.fillStyle='#f9f9f8df';ctx.fillRect(x-3,v-23,width+6,16)
+  ctx.fillStyle=g.color;ctx.fillText(text,x,v-11)
  }
 }
 function resize(){
@@ -994,8 +1039,8 @@ function resize(){
   backdrop.width=bw*d;backdrop.height=bh*d;dots.setTransform(d,0,0,d,0,0)
  }
  canvas.width=w*d;canvas.height=h*d;ctx.setTransform(d,0,0,d,0,0)
- scale=dialog.matches(':modal')?Math.min((w-100)/(right-left),(h-220)/(bottom-top)):1.90*Math.min((w-32)/(right-left),(h-38)/(bottom-top))
- scaleX=dialog.matches(':modal')?scale:Math.max(scale,w*.58)
+ scale=dialog.matches(':modal')?Math.min((w-100)/(right-left),(h-220)/(bottom-top)):1.52*Math.min((w-32)/(right-left),(h-38)/(bottom-top))
+ scaleX=dialog.matches(':modal')?scale:Math.max(scale,w*.46)
  draw()
 }
 function choose(p){
@@ -1053,16 +1098,20 @@ function orbit(t){
  frame=requestAnimationFrame(orbit)
  const dt=Math.min(60,t-previous)/1000
  previous=t
- if(drag||hover||t<hold){if(travel)draw();return}
+ if(drag||hover||t<hold)return
  elapsed+=dt
- if(points.length&&elapsed>=7){cycle=(cycle+1)%points.length;elapsed=0}
+ if(points.length&&elapsed>=7){
+  cycle=(cycle+1)%points.length;elapsed=0
+  if(previewPoint)showSpotlight()
+ }
  const before=phase
  phase+=dt*.32
- yaw+=.68*(Math.sin(phase)-Math.sin(before))
- tilt+=.32*(Math.sin(phase*.8)-Math.sin(before*.8))
+ yaw+=.38*(Math.sin(phase)-Math.sin(before))
+ tilt+=.18*(Math.sin(phase*.8)-Math.sin(before*.8))
  draw(dt)
 }
 function autoplay(){
+ resetSpotlight()
  cancelAnimationFrame(frame)
  if(inView&&!document.hidden&&!still.matches&&!dialog.matches(':modal'))frame=requestAnimationFrame(orbit)
 }
