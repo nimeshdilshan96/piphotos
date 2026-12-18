@@ -93,7 +93,8 @@ Recommended layout for a writable external disk
 ```text
 /mnt/nas_disk1/
 ├── photos/                   existing originals and albums
-└── piphotos-cache/           generated previews
+├── piphotos-cache/           generated previews
+└── piphotos-backup/          private nightly SQLite state snapshot (0700)
 
 /var/lib/piphotos/
 └── state/                    private local processing state
@@ -109,14 +110,18 @@ sudo -u piphotos test -r "/mnt/nas_disk1/photos/Album/example.jpg" && echo reada
 
 If access fails, grant access through an existing group or a scoped ACL on Linux filesystems. Preserve the ownership of the photo collection. Avoid recursive ownership changes. For browsing alone, the originals can be read-only. For uploads, the service must be able to create and write the `Uploads/YYYY/MM` tree.
 
-For a writable ext4 drive, create a dedicated cache and check that the service can write to it.
+For a writable ext4 drive, create a dedicated cache and a private backup directory, and check that the service can write to both. Keeping the live SQLite database on `/var/lib/piphotos/state` avoids WAL locking issues over non-native filesystems, while nightly snapshots under `/mnt/nas_disk1/piphotos-backup` survive an SD card rebuild without reprocessing the whole library.
 
 ```sh
 sudo install -d -o piphotos -g piphotos -m 0750 /mnt/nas_disk1/piphotos-cache
 sudo -u piphotos test -w /mnt/nas_disk1/piphotos-cache && echo writable
+sudo install -d -o piphotos -g piphotos -m 0700 /mnt/nas_disk1/piphotos-backup
+sudo -u piphotos test -w /mnt/nas_disk1/piphotos-backup && echo writable
 ```
 
-If the external drive is read-only, keep the default cache at `/var/lib/piphotos/cache` and change the next example accordingly. Allow space for generated previews. Keep the state directory on a local filesystem with Unix permissions, separate from both originals and cache. PiPhotos creates it with mode 0700. An existing state directory needs that mode and service account ownership.
+`PIPHOTOS_STATE_BACKUP` requires an existing `0700` directory owned by `piphotos` (because backups contain paths and coordinates). On exFAT, FAT or NTFS, per-directory `0700` permissions are not enforced unless the whole drive is mounted privately with `umask=077`, so omit `PIPHOTOS_STATE_BACKUP` or point it at a private ext4 location instead. A state snapshot on the photo drive protects against SD card loss, not external drive failure — keep an independent backup of original photos.
+
+If the external drive is read-only, keep the default cache at `/var/lib/piphotos/cache` and change the next example accordingly. Allow space for generated previews. Keep the state directory on a local filesystem with Unix permissions, separate from originals, cache and backups. PiPhotos creates it with mode 0700. An existing state directory needs that mode and service account ownership.
 
 ### 5. Configure the library and workers
 
@@ -127,6 +132,7 @@ PIPHOTOS_DIR=/mnt/nas_disk1/photos
 PIPHOTOS_SOURCE_MOUNT=/mnt/nas_disk1
 PIPHOTOS_CACHE=/mnt/nas_disk1/piphotos-cache
 PIPHOTOS_STATE=/var/lib/piphotos/state
+PIPHOTOS_STATE_BACKUP=/mnt/nas_disk1/piphotos-backup
 PIPHOTOS_ADDR=:8080
 PIPHOTOS_PREGEN=true
 PIPHOTOS_WORKERS=1
@@ -137,9 +143,9 @@ PIPHOTOS_MAP=true
 PIPHOTOS_PLACE_RADIUS_KM=25
 ```
 
-This example opts into location sharing. Set `PIPHOTOS_MAP=false` to keep place associations out of the map API while processing continues. The WORKERS value controls thumbnail generation. The processing service has its own single background worker.
+This example opts into location sharing and nightly state backups on the ext4 drive. Set `PIPHOTOS_MAP=false` to keep place associations out of the map API while processing continues, and omit `PIPHOTOS_STATE_BACKUP` on read-only or non-Unix-permissioned drives. The WORKERS value controls thumbnail generation. The processing service has its own single background worker.
 
-To enable database backups, set `PIPHOTOS_STATE_BACKUP` to an existing private, writable directory outside the library, cache and state trees. Prefer separate storage. Nightly maintenance writes `library-backup.db`. Verify backup status and keep independent copies of the originals.
+When `PIPHOTOS_STATE_BACKUP` is inside `PIPHOTOS_SOURCE_MOUNT`, PiPhotos checks that the mount is active before writing `library-backup.db` during nightly maintenance. Verify backup status via `backupAt` and keep independent copies of the originals.
 
 ### 6. Wait for the drive before starting
 
@@ -185,6 +191,17 @@ curl -fsS http://127.0.0.1:8080/api/processing/status
 
 This requests up to 15 minutes across eligible job types. A manual run still respects resource and maintenance limits. It does not redo completed jobs. Remaining work continues in a later window. Do not create a recurring cron task for this.
 
+### Verify state backups now
+
+To take and verify a snapshot immediately without waiting for overnight maintenance, run:
+
+```sh
+sudo -u piphotos touch /var/lib/piphotos/state/backup-now
+curl -fsS http://127.0.0.1:8080/api/processing/status
+```
+
+PiPhotos consumes `backup-now`, writes a consistent `library-backup.db`, runs a restore check (`VACUUM INTO` and `PRAGMA quick_check`) and updates `backupAt` (visible in **Settings → Background jobs**).
+
 ## How to tell whether setup worked
 
 | Check | Expected result |
@@ -204,7 +221,17 @@ If something stalls, run `sudo journalctl -u piphotos -n 80 --no-pager`. Check t
 ## Upgrading or moving to another Pi
 
 - **Same library, routine upgrade.** Back up the executable, settings and processing state. Deploy the reviewed version with the same architecture. The deploy target preserves the environment file. Keep drive dependencies in a systemd drop-in. Unchanged records are reused. A resolver version change can queue new lookups.
-- **Same drive, new Pi.** A fresh state directory rebuilds the index from originals. Keep the previous state and settings until the new installation is verified. A fresh index cannot reconstruct private edits or job history from the photos. To retain state, stop the old service, use a consistent SQLite backup and follow the [restore guide](operations/backup-and-rollback.md). Preserve the source path and verify source identity. Do not copy a live database file alone.
+- **Same drive, new Pi.** A fresh state directory rebuilds the index from originals, which cannot reconstruct private edits or job history. If you enabled `PIPHOTOS_STATE_BACKUP` on the ext4 drive, restore `library-backup.db` onto the new Pi after mounting the drive and configuring `/etc/default/piphotos` (including `PIPHOTOS_SOURCE_MOUNT`, which keeps `source_identity` tied to the directory inode so the restored database recognizes the drive on a new Pi):
+
+```sh
+sudo systemctl stop piphotos
+# If /var/lib/piphotos/state already has a fresh database, move it aside first:
+# sudo mv /var/lib/piphotos/state /var/lib/piphotos/state.before-restore
+sudo -u piphotos /usr/local/bin/piphotos -restore-state /mnt/nas_disk1/piphotos-backup/library-backup.db
+sudo systemctl start piphotos
+```
+
+Set `PIPHOTOS_STATE=...` on the `-restore-state` command if you use a non-default state directory. `-restore-state` verifies the snapshot's integrity and schema, refuses to overwrite existing state, and writes a clean `library.db` with mode `0600`. See the [restore guide](operations/backup-and-rollback.md) for manual recovery from an old Pi's live state. Do not copy a live database file alone without its WAL or SQLite's backup API.
 - **Different photo library.** Use a fresh private state directory and separate cache. Do not reuse another library's identity or job history.
 - **Unexpected power loss.** The durable queue supports recovery of interrupted jobs. Verify the drive and service first. Do not delete the database to clear a temporary pause.
 

@@ -90,10 +90,27 @@ func (s *Service) removeTemps(now time.Time) error {
 	return nil
 }
 
+func (s *Service) backupMountReady(dir string) bool {
+	if s.cfg.Mount == "" {
+		return true
+	}
+	mount, err := resolveDirectory(s.cfg.Mount)
+	if err != nil {
+		return false
+	}
+	if !inside(mount, dir) {
+		return true
+	}
+	return s.mount != nil && s.mount()
+}
+
 func (s *Service) backup(ctx context.Context, restoreCheck bool) error {
 	dir, err := resolveDirectory(s.cfg.Backup)
 	if err != nil || overlaps(dir, s.cfg.State) || overlaps(dir, s.lib.Root()) || overlaps(dir, s.cfg.Cache) {
 		return errors.New("invalid_backup_path")
+	}
+	if !s.backupMountReady(dir) {
+		return errors.New("backup_destination_unavailable")
 	}
 	// Require a configured destination to exist. An unplugged volume should
 	// never cause the service to create a replacement destination.

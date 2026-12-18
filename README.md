@@ -89,7 +89,7 @@ Set `PIPHOTOS_PROCESSING=true` to enable the durable index and single background
 | `PIPHOTOS_STATE` | `/var/lib/piphotos/state` | Private directory for SQLite and its journal files. Use a directory separate from the originals and thumbnails. |
 | `PIPHOTOS_TIME_ZONE` | System local zone | IANA time zone for the worker schedule, such as `Europe/Oslo`. |
 | `PIPHOTOS_PROCESSING_WINDOW` | `01:00-05:00` | Local times for nightly work. The last 15 minutes of the default window are reserved for maintenance. |
-| `PIPHOTOS_STATE_BACKUP` | Unset | Existing private directory for `library-backup.db`. This backup covers processing state. |
+| `PIPHOTOS_STATE_BACKUP` | Unset | Existing private (`0700`, owned by `piphotos`) directory for `library-backup.db`, such as on an ext4 external drive alongside `photos` and `piphotos-cache`. This backup covers processing state. |
 | `PIPHOTOS_SOURCE_MOUNT` | Unset | Exact Linux mount point containing the originals, such as `/mnt/photos`. Set this for removable sources. |
 | `PIPHOTOS_MISSING_GRACE_DAYS` | `30` | Retain confirmed missing records for this many days. Records with user corrections are retained. |
 | `PIPHOTOS_PLACES`, `PIPHOTOS_PLACES_SHA256` | Unset | Optional override for the bundled dataset. Set both the JSON file path and its SHA-256 digest. |
@@ -98,7 +98,7 @@ Set `PIPHOTOS_PROCESSING=true` to enable the durable index and single background
 
 Uploads appear in the gallery before durable jobs finish. Files copied directly to storage appear on the next scan. The processing index waits for two observations of an unchanged file stamp before registering a newly discovered file. A file move can retain its original database identity when a previously computed digest uniquely identifies a missing record. Duplicate results are candidates. PiPhotos never modifies an original during processing.
 
-Use Settings to see worker progress or read `GET /api/processing/status`. Owner controls are local files in the private state directory. Create `pause` to pause background work and remove it to resume. Create an empty `retry` file to retry failed jobs or `run-now` to request up to 15 minutes of work. The service consumes the latter two files. Resource limits also apply to manual runs.
+Use Settings to see worker progress or read `GET /api/processing/status`. Owner controls are local files in the private state directory. Create `pause` to pause background work and remove it to resume. Create an empty `retry` file to retry failed jobs, `run-now` to request up to 15 minutes of work, or `backup-now` to write and restore-verify `library-backup.db` immediately. The service consumes the latter three files. Resource limits also apply to manual runs.
 
 With processing enabled, the app automatically uses the [bundled offline places](internal/processing/data/README.md). No separate geographic download or configuration is required. After an upgrade, the next scan requeues eligible blocked location jobs for the nightly window. Lookups stay on the device. Invalid overrides fail closed.
 
@@ -106,7 +106,7 @@ Set `PIPHOTOS_MAP=true` alongside `PIPHOTOS_PROCESSING=true` and restart to shar
 
 For a custom dataset, prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB. Tags and precise photo locations stay inside private state. Face processing requires a future authenticated owner interface.
 
-To restore processing state, stop the service and keep the existing state directory as a recovery copy. Create an empty private state directory and install a verified snapshot as `library.db` with mode `0600` and ownership by the service account. Restart against the same source library. Keep original-photo backups separately.
+To restore processing state, stop the service, move any existing state directory aside as a recovery copy, and run `sudo -u piphotos /usr/local/bin/piphotos -restore-state /path/to/library-backup.db` (set `PIPHOTOS_STATE` if using a non-default state path). It verifies the snapshot, refuses to overwrite existing state, and writes `library.db` with mode `0600`. Restart against the same source library. Keep original-photo backups separately.
 
 ## Photos on a USB drive
 

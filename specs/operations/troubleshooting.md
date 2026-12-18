@@ -12,6 +12,7 @@ Start with the [service checks](deployment.md#on-the-pi). Read recent logs local
 | Old styling or a tooltip persists | Confirm the browser is on the intended server. Verify the embedded assets were rebuilt and the service restarted. Reload without cache. |
 | No enlarged idle photo | Return to the top, clear search, close the viewer, move off nodes and wait five seconds. Check [spotlight conditions](../frontend/03-location-map.md#idle-photo). |
 | Scroll resets | Check the [refresh regression steps](../frontend/01-gallery-and-navigation.md#keeping-the-scroll-position). Record viewport, active filter and whether the gallery actually changed. |
+| Backup degraded or missing `backupAt` | Verify `PIPHOTOS_STATE_BACKUP` exists with mode `0700` owned by `piphotos`, is outside `photos`/`cache`/`state`, and its mount is active if inside `PIPHOTOS_SOURCE_MOUNT`. Touch `backup-now` in the state directory to run a verified snapshot and clear the error. |
 
 ## Request a manual run
 

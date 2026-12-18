@@ -100,10 +100,11 @@ Check `enabled`, `degraded`, `phase` and `pauseReason` first. Compare `lastSucce
 | `pause` | Create to pause background execution. Remove to resume. Discovery continues. |
 | `retry` | Create once to requeue failed jobs for current active revisions. |
 | `run-now` | Create once for up to 15 minutes of work outside maintenance. Resource and privacy checks still apply. |
+| `backup-now` | Create once to write and restore-verify `library-backup.db` immediately when `PIPHOTOS_STATE_BACKUP` is configured. |
 
-The last two files are consumed. There are no LAN write endpoints for worker controls. Aggregate status excludes precise locations, labels and filenames. Original downloads can still carry EXIF, and public photo IDs are reversible. Treat the gallery as a trusted-network service.
+The last three files are consumed. There are no LAN write endpoints for worker controls. Aggregate status excludes precise locations, labels and filenames. Original downloads can still carry EXIF, and public photo IDs are reversible. Treat the gallery as a trusted-network service.
 
-Nightly maintenance checkpoints SQLite, cleans abandoned temporary files, retains 30 days of reports and writes a verified state snapshot when a backup destination is configured. Sunday maintenance adds database and sampled digest checks and tests restoring a configured snapshot. The state snapshot excludes original photos. Back up originals independently. To roll back, stop processing, preserve the current state and follow the [restore instructions](../../README.md#library-processing).
+Nightly maintenance checkpoints SQLite, cleans abandoned temporary files, retains 30 days of reports and writes a verified state snapshot when a backup destination is configured. When `PIPHOTOS_STATE_BACKUP` is inside `PIPHOTOS_SOURCE_MOUNT`, backups also require the mount to be active before writing. Sunday maintenance adds database and sampled digest checks and tests restoring a configured snapshot. The state snapshot excludes original photos. Back up originals independently. To roll back, stop processing, preserve the current state and follow the [restore instructions](../../README.md#library-processing).
 
 ## Validation scope
 
