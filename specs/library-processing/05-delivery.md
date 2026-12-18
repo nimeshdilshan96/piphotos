@@ -10,6 +10,10 @@ Each milestone should be independently reviewable and reversible. This plan auth
 | 4 · Search and tags | Benchmark local tagging, add reviewed tags and optional duplicate suggestions. | Search reflects corrections immediately. Existing results survive upgrades. Exact duplicate candidates are confirmed by digest. No files are removed. |
 | 5 · People | Implement owner authentication and authorization, opt-in processing, private review, correction and purge. | Negative permission tests, model evaluation and deletion/restore tests pass before enabling the feature. |
 
+## Evidence to date
+
+The [pilot](07-pi-pilot.md) tested recovery in isolation. [Production results](08-production-results.md) cover the live index, place jobs and map. These checks cover parts of milestones 1–3. Manual corrections, comprehensive filtering, tag review and People remain open. Use the [operations guide](../operations/deployment.md) for current release steps.
+
 ## Validation on the Pi
 
 - Record CPU, memory, temperature, storage use, database size and browse latency on the current deployment. Measure the same values during backfill and normal nightly work. Start with a copied 100-photo mixed-format set. Use a smaller consented subset for face testing.

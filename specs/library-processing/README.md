@@ -1,10 +1,14 @@
 # PiPhotos • Library metadata and overnight processing
 
-**Current implementation** · Start with the [worker architecture](architecture.md) for the behavior on this branch and the [Pi pilot report](07-pi-pilot.md) for measured results. Processing is off by default.
+**Current implementation** · Start with the [worker architecture](architecture.md) for current behavior, the [Pi pilot](07-pi-pilot.md) for isolated tests and the [production report](08-production-results.md) for full-library measurements. Processing is off by default.
 
 **Design scope** · Specs 01–05 describe the proposed v2 system against baseline `fdcdad7`. They include planned capabilities such as People and public map filtering. The [implementation checklist](06-worker-implementation.md) also defines the optional tag provider contract.
 
-## What the user should experience
+## Available today
+
+Uploads appear before background processing finishes. With processing and sharing enabled, the gallery supports [place labels and search](../frontend/03-location-map.md). The optional tag provider can store private suggestions. Tag review, tag search, manual location editing and People are planned.
+
+## Target experience for later milestones
 
 A new photo appears in Photos immediately after upload. The Pi extracts its date and location, then adds a place label when available. By morning, search can find it by place and suggested tags. With People enabled, the owner can review possible face matches. The gallery stays usable even if processing takes several nights.
 
@@ -16,13 +20,13 @@ A new photo appears in Photos immediately after upload. The Pi extracts its date
 | [04 · Tags and People](04-tags-and-people.md) | Run optional local analysis with user review and deletion controls |
 | [05 · Milestones and verification](05-delivery.md) | Ship in stages with measurable release criteria and rollback |
 
-## Starting point
+## Historical baseline before processing
 
-PiPhotos indexes uploads immediately, scans folders at startup and every five minutes, and keeps its index in memory. The existing animated graph samples up to 96 photos grouped by album and month. It does not represent actual locations.
+PiPhotos indexes uploads immediately, scans folders at startup and every five minutes, and keeps its index in memory. The original animated graph samples up to 96 photos grouped by album and month. It does not represent actual locations.
 
 The December 2026 audit found usable GPS on **4,281 of 4,919 photos (87%)**. Of these, 4,255 were HEIC and 26 were JPEG. Another 487 had no detected GPS, 10 had unreadable or missing EXIF and 141 PNGs were unchecked. The 360 occupied 0.01-degree grid cells are a coverage estimate, not a city count. No coordinates belong in the repository.
 
-## Scope and defaults
+## Original scope and proposed defaults
 
 - Preserve the lightweight Go gallery, offline operation, original files and existing URLs. Keep the 1 GB baseline from the v1 plan.
 - Introduce embedded SQLite for durable state. The original v1 plan excludes ML. Make analysis a separately enabled capability with no model or inference cost in the base install.

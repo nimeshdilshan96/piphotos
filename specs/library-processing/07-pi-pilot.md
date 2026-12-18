@@ -28,4 +28,6 @@ Previously only cache misses signalled demand. Now media requests, downloads and
 
 ## Limits
 
+The [later full-library run](08-production-results.md) separately validated live indexing and place resolution.
+
 This is a small copied-library pilot. It does not validate unattended multi-night processing, physical reboot, a full-library backfill, model inference, real geographic resolution, or a full system restore. Leave optional providers disabled until measured separately. Local tests exercise preview expiry after the missing-file grace period, including protection for returned sources and newer revisions. Only matching stamped derivatives of confirmed missing records are eligible.

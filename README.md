@@ -9,6 +9,13 @@ PiPhotos ships as one static Go binary. The gallery runs with an in-memory index
 - Thumbnails are JPEGs cached in the cache folder. That folder is safe to delete: everything in it is regenerated.
 - Photos copied in over SCP, Samba or Syncthing appear within 5 minutes.
 
+## Guides
+
+- [Gallery, viewer, map and Pip](specs/frontend/README.md)
+- [Worker architecture](specs/library-processing/architecture.md) and [production location results](specs/library-processing/08-production-results.md)
+- [Deploying an update](specs/operations/deployment.md), [backup and rollback](specs/operations/backup-and-rollback.md) and [troubleshooting](specs/operations/troubleshooting.md)
+- [Change history](CHANGELOG.md)
+
 ## Which build for your Pi
 
 On the Pi, run:
@@ -95,7 +102,7 @@ Use Settings to see worker progress or read `GET /api/processing/status`. Owner 
 
 With processing enabled, the app automatically uses the [bundled offline places](internal/processing/data/README.md). No separate geographic download or configuration is required. After an upgrade, the next scan requeues eligible blocked location jobs for the nightly window. Lookups stay on the device. Invalid overrides fail closed.
 
-Set `PIPHOTOS_MAP=true` alongside `PIPHOTOS_PROCESSING=true` and restart to share city and country labels with everyone who can access this gallery. The map reads existing results from SQLite and refreshes with the gallery. No new scan or location run is required to resolve previously matched photos. Search by city or country to narrow the grid. Photos without matches remain in Photos. Map positions are abstract. Straight links connect places in the same country and curves connect countries. Links describe neighboring photo times, not verified trips. The map response omits GPS coordinates. Original downloads may still include EXIF.
+Set `PIPHOTOS_MAP=true` alongside `PIPHOTOS_PROCESSING=true` and restart to share city and country labels with everyone who can access this gallery. The map reads existing results from SQLite and refreshes with the gallery. Enabling sharing reuses current matches. A new resolver or dataset version schedules fresh lookups for eligible photos during reconciliation. The [map guide](specs/frontend/03-location-map.md) explains the labels, sampling and idle preview. Search by city or country to narrow the grid. Photos without matches remain in Photos. Map positions are abstract. Straight links connect places in the same country and curves connect countries. Links describe neighboring photo times, not verified trips. The map response omits GPS coordinates. Original downloads may still include EXIF.
 
 For a custom dataset, prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB. Tags and precise photo locations stay inside private state. Face processing requires a future authenticated owner interface.
 
