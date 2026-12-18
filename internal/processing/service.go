@@ -210,7 +210,8 @@ func (s *Service) run(ctx context.Context) {
 				night, maintenanceFinished = n, done
 			}
 		}
-		if requested := s.localRequests(ctx, now); requested {
+		runNow, backupNow := s.localRequests(ctx, now)
+		if runNow {
 			manualUntil = now.Add(15 * time.Minute)
 		}
 		reason, storage := s.resources()
@@ -227,6 +228,9 @@ func (s *Service) run(ctx context.Context) {
 		s.manualUntil = manualUntil
 		s.pause, s.storage = reason, storage
 		s.mu.Unlock()
+		if backupNow {
+			s.runManualBackup(ctx)
+		}
 		progress := false
 		if phase == "maintenance" && !maintenanceFinished && night == w.start.Format("2006-01-02") && reason == "" {
 			err := s.maintain(ctx, w)
@@ -289,7 +293,7 @@ func (s *Service) ownerPaused() bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func (s *Service) localRequests(ctx context.Context, now time.Time) bool {
+func (s *Service) localRequests(ctx context.Context, now time.Time) (bool, bool) {
 	retry := filepath.Join(s.cfg.State, "retry")
 	if info, err := os.Lstat(retry); err == nil && info.Mode().IsRegular() {
 		_, err := s.db.write.ExecContext(ctx, `
@@ -300,13 +304,31 @@ func (s *Service) localRequests(ctx context.Context, now time.Time) bool {
 		}
 		s.recordError("retry_request", err)
 	}
+	runNow := false
 	run := filepath.Join(s.cfg.State, "run-now")
 	if info, err := os.Lstat(run); err == nil && info.Mode().IsRegular() {
 		err := os.Remove(run)
 		s.recordError("run_request", err)
-		return err == nil
+		runNow = err == nil
 	}
-	return false
+	backupNow := false
+	backup := filepath.Join(s.cfg.State, "backup-now")
+	if info, err := os.Lstat(backup); err == nil && info.Mode().IsRegular() {
+		err := os.Remove(backup)
+		s.recordError("backup_request", err)
+		backupNow = err == nil
+	}
+	return runNow, backupNow
+}
+
+func (s *Service) runManualBackup(ctx context.Context) {
+	if s.cfg.Backup == "" {
+		log.Print("processing: backup_not_configured")
+		return
+	}
+	bctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	s.recordError("backup", s.backup(bctx, true))
 }
 
 func absolute(path string) (string, error) {

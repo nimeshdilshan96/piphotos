@@ -20,7 +20,7 @@ The deploy target rebuilds, copies the binary and [service unit](../../deploy/pi
 
 ## On the Pi
 
-Check that the configured photos directory resolves to the expected storage and the service account can read it. For removable storage, configure [mount ordering](../../README.md#photos-on-a-usb-drive) and PIPHOTOS_SOURCE_MOUNT. Keep SQLite on local storage. Enable processing first and verify indexing before enabling map sharing. Both options default to false. Sharing exposes place labels and photo associations to everyone with gallery access. Restart the service after editing settings.
+Check that the configured photos directory resolves to the expected storage and the service account can read it. For removable storage, configure [mount ordering](../../README.md#photos-on-a-usb-drive) and PIPHOTOS_SOURCE_MOUNT. Keep SQLite on local storage, and configure `PIPHOTOS_STATE_BACKUP` on a private `0700` directory (such as an ext4 external drive) for nightly snapshots. Enable processing first and verify indexing before enabling map sharing. Both options default to false. Sharing exposes place labels and photo associations to everyone with gallery access. Restart the service after editing settings.
 
 ```sh
 sudo systemctl is-active piphotos

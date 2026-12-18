@@ -46,13 +46,14 @@ func envInt(key string, def int) int {
 func main() {
 	log.SetFlags(log.LstdFlags)
 	var (
-		photosDir   = flag.String("photos", envOr("PIPHOTOS_DIR", "./photos"), "folder containing originals; subfolders are albums (env PIPHOTOS_DIR)")
-		cacheDir    = flag.String("cache", envOr("PIPHOTOS_CACHE", "./cache"), "thumbnail cache folder, safe to delete (env PIPHOTOS_CACHE)")
-		addr        = flag.String("addr", envOr("PIPHOTOS_ADDR", ":8080"), "listen address (env PIPHOTOS_ADDR)")
-		maxUploadMB = flag.Int("max-upload-mb", envInt("PIPHOTOS_MAX_UPLOAD_MB", 50), "per-file upload limit in MB (env PIPHOTOS_MAX_UPLOAD_MB)")
-		workers     = flag.Int("workers", envInt("PIPHOTOS_WORKERS", 1), "concurrent thumbnail jobs; keep at 1 on a 1 GB Pi (env PIPHOTOS_WORKERS)")
-		backupStamp = flag.String("backup-stamp", envOr("PIPHOTOS_BACKUP_STAMP", ""), "optional file whose mtime is the last backup time, shown in the header (env PIPHOTOS_BACKUP_STAMP)")
-		pregen      = flag.Bool("pregen", envOr("PIPHOTOS_PREGEN", "true") == "true", "pre-generate small thumbnails in the background (env PIPHOTOS_PREGEN)")
+		photosDir    = flag.String("photos", envOr("PIPHOTOS_DIR", "./photos"), "folder containing originals; subfolders are albums (env PIPHOTOS_DIR)")
+		cacheDir     = flag.String("cache", envOr("PIPHOTOS_CACHE", "./cache"), "thumbnail cache folder, safe to delete (env PIPHOTOS_CACHE)")
+		addr         = flag.String("addr", envOr("PIPHOTOS_ADDR", ":8080"), "listen address (env PIPHOTOS_ADDR)")
+		maxUploadMB  = flag.Int("max-upload-mb", envInt("PIPHOTOS_MAX_UPLOAD_MB", 50), "per-file upload limit in MB (env PIPHOTOS_MAX_UPLOAD_MB)")
+		workers      = flag.Int("workers", envInt("PIPHOTOS_WORKERS", 1), "concurrent thumbnail jobs; keep at 1 on a 1 GB Pi (env PIPHOTOS_WORKERS)")
+		backupStamp  = flag.String("backup-stamp", envOr("PIPHOTOS_BACKUP_STAMP", ""), "optional file whose mtime is the last backup time, shown in the header (env PIPHOTOS_BACKUP_STAMP)")
+		pregen       = flag.Bool("pregen", envOr("PIPHOTOS_PREGEN", "true") == "true", "pre-generate small thumbnails in the background (env PIPHOTOS_PREGEN)")
+		restoreState = flag.String("restore-state", "", "restore a verified SQLite state snapshot into PIPHOTOS_STATE and exit")
 	)
 	flag.Parse()
 	if *maxUploadMB < 1 {
@@ -63,6 +64,15 @@ func main() {
 	// the environment still wins.
 	if _, ok := os.LookupEnv("GOMEMLIMIT"); !ok {
 		debug.SetMemoryLimit(160 << 20)
+	}
+
+	if *restoreState != "" {
+		stateDir := envOr("PIPHOTOS_STATE", "/var/lib/piphotos/state")
+		if err := processing.RestoreState(context.Background(), *restoreState, stateDir, *photosDir, *cacheDir); err != nil {
+			log.Fatalf("restore state: %v", err)
+		}
+		log.Print("processing: state restored")
+		return
 	}
 
 	if err := run(*photosDir, *cacheDir, *addr, int64(*maxUploadMB)<<20, *workers, *backupStamp, *pregen); err != nil {
