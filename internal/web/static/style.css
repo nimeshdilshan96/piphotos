@@ -381,7 +381,8 @@ body:has(#atlas:modal){overflow:hidden}
 #atlas small{display:block;font:11px/1.6 ui-monospace,Menlo,monospace;color:#656c78;margin-top:6px}
 #atlas .inspect{position:absolute;bottom:78px;left:3%;background:#fffffff5;padding:10px;border:1px solid #dddfe4;border-radius:16px;display:flex;gap:14px;align-items:center}
 #atlas .inspect img{width:58px;height:74px;object-fit:cover;border-radius:9px}
-#atlas .inspect button{padding:4px 10px;margin-top:6px}
+#atlas .inspect-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#atlas .inspect button{padding:4px 10px}
 #atlas [hidden]{display:none}
 #atlas #untagged{position:absolute;inset:15% 6%;background:#fafafa;border:1px solid #dddfe4;padding:20px;border-radius:18px;overflow:auto}
 #untagged div{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;margin-top:16px}

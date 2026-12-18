@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"piphotos/internal/library"
+	"piphotos/internal/processing"
 	"piphotos/internal/testutil"
 	"piphotos/internal/thumbs"
 )
@@ -582,5 +583,75 @@ func TestMapDisabledByDefault(t *testing.T) {
 	e.h.ServeHTTP(w, httptest.NewRequest("GET", "/api/map", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"disabled"`) || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("map response %v", w)
+	}
+}
+
+func TestMapDateRangeFilter(t *testing.T) {
+	e := newEnv(t)
+	dates := map[string]string{
+		"a.jpg": "2024:01:10 12:00:00",
+		"b.jpg": "2024:06:15 12:00:00",
+		"c.jpg": "2025:02:20 12:00:00",
+	}
+	ids := map[string]string{}
+	for name, exifDate := range dates {
+		data := testutil.JPEG(t, testutil.Landscape(40, 24), 1, exifDate)
+		if err := os.WriteFile(filepath.Join(e.root, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := e.lib.Add(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = p.ID
+	}
+
+	var gotIDs []string
+	e.srv.LocationMap = func(_ context.Context, photos []*library.Photo) (processing.MapData, error) {
+		gotIDs = nil
+		for _, p := range photos {
+			gotIDs = append(gotIDs, p.ID)
+		}
+		return processing.MapData{State: "ready", Places: []processing.MapPlace{}, Links: [][2]string{}}, nil
+	}
+
+	call := func(query string) int {
+		t.Helper()
+		rec := e.do(httptest.NewRequest("GET", "/api/map"+query, nil))
+		return rec.Code
+	}
+	has := func(want ...string) bool {
+		if len(gotIDs) != len(want) {
+			return false
+		}
+		set := map[string]bool{}
+		for _, id := range gotIDs {
+			set[id] = true
+		}
+		for _, w := range want {
+			if !set[w] {
+				return false
+			}
+		}
+		return true
+	}
+
+	if code := call("?from=2024-01-10&to=2024-06-15"); code != 200 || !has(ids["a.jpg"], ids["b.jpg"]) {
+		t.Fatalf("inclusive range: code=%d got=%v", code, gotIDs)
+	}
+	if code := call("?from=2025-01-01"); code != 200 || !has(ids["c.jpg"]) {
+		t.Fatalf("from-only: code=%d got=%v", code, gotIDs)
+	}
+	if code := call("?to=2024-01-10"); code != 200 || !has(ids["a.jpg"]) {
+		t.Fatalf("to-only: code=%d got=%v", code, gotIDs)
+	}
+	if code := call("?from=not-a-date"); code != http.StatusBadRequest {
+		t.Fatalf("bad from status=%d, want 400", code)
+	}
+	if code := call("?to=2024-99-01"); code != http.StatusBadRequest {
+		t.Fatalf("bad to status=%d, want 400", code)
+	}
+	if code := call("?from=2025-01-01&to=2024-01-01"); code != http.StatusBadRequest {
+		t.Fatalf("inverted range status=%d, want 400", code)
 	}
 }

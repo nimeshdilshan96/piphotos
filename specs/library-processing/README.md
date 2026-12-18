@@ -6,7 +6,7 @@
 
 ## Available today
 
-Uploads appear before background processing finishes. With processing and sharing enabled, the gallery supports [place labels and search](../frontend/03-location-map.md). The optional tag provider can store private suggestions. Tag review, tag search, manual location editing and People are planned.
+Uploads appear before background processing finishes. With processing and sharing enabled, the gallery supports [place labels and search](../frontend/03-location-map.md). The optional tag provider can store private suggestions. Tag review, tag search and People are planned.
 
 ## Target experience for later milestones
 

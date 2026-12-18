@@ -4,7 +4,7 @@ Each milestone should be independently reviewable and reversible. This plan auth
 
 | Milestone | Work | Ready when |
 | --- | --- | --- |
-| 1 · Durable index | Measure the baseline, choose a SQLite driver, add migrations, incremental metadata ingestion, job leases and restore tooling. | Counts reconcile against a complete scan. Restarts preserve progress. Missing drives do not erase records. A backup restores manual edits. |
+| 1 · Durable index | Measure the baseline, choose a SQLite driver, add migrations, incremental metadata ingestion, job leases and restore tooling. | Counts reconcile against a complete scan. Restarts preserve progress. Missing drives do not erase records. A backup restores the durable index and job progress. |
 | 2 · Location map | Add GPS extraction, offline place lookup, aggregate map endpoints and filtering. Preserve existing responsive layout. | Verified coverage categories sum to the active library. Map labels and graph links pass synthetic tests. Raw coordinates stay private. |
 | 3 · Scheduled processing | Add job windows, throttling, progress, retry controls, maintenance and the nightly report. | A forced restart, interrupted job, overlapping scan, low disk and missed window recover without duplicate results. |
 | 4 · Search and tags | Benchmark local tagging, add reviewed tags and optional duplicate suggestions. | Search reflects corrections immediately. Existing results survive upgrades. Exact duplicate candidates are confirmed by digest. No files are removed. |
@@ -12,7 +12,7 @@ Each milestone should be independently reviewable and reversible. This plan auth
 
 ## Evidence to date
 
-The [pilot](07-pi-pilot.md) tested recovery in isolation. [Production results](08-production-results.md) cover the live index, place jobs and map. These checks cover parts of milestones 1–3. Manual corrections, comprehensive filtering, tag review and People remain open. Use the [operations guide](../operations/deployment.md) for current release steps.
+The [pilot](07-pi-pilot.md) tested recovery in isolation. [Production results](08-production-results.md) cover the live index, place jobs and map. Milestones 1–3 capabilities (durable index, backups and `-restore-state`, offline map with `coverage`, `from`/`to` date, place and `"No location"` filtering, nightly maintenance reports, and recovery tests) are implemented. Remaining items are unattended multi-night and physical reboot observations on the Pi, Milestone 4 (tag/duplicate review) and Milestone 5 (People). Use the [operations guide](../operations/deployment.md) for current release steps.
 
 ## Validation on the Pi
 

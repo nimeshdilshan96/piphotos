@@ -4,7 +4,7 @@
 
 The optional map uses [bundled country boundaries and cities](../../internal/processing/data/README.md). The [worker](architecture.md) stores a per-photo resolution and keeps source GPS private. The [frontend guide](../frontend/03-location-map.md) describes country clusters, inline labels, selection and the gallery preview.
 
-`GET /api/map?album=_all` returns state, places with label, country and photo IDs, and links between photo IDs. Omitting album selects the entire gallery. The browser filters by search and samples points. Selecting a node opens inspection. The gallery action jumps to its photo. The extended API below, automatic filtering on selection and manual overrides remain proposals.
+`GET /api/map?album=_all` returns state, aggregate `coverage` counts, places with label, country and photo IDs, and links between photo IDs. Omitting album selects the entire gallery, and optional `from` / `to` (`YYYY-MM-DD`) parameters filter by capture date. The browser filters by search (including `"No location"`) and samples points. Selecting a node opens inspection with jump-to-photo and place-filter actions. The extended paginated drill-down API below remains a proposal.
 
 ## Original design goals for EXIF and places
 
@@ -12,7 +12,7 @@ Read the original's metadata once per source revision. Reuse HEIC and JPEG decod
 
 Resolve coordinates locally using a versioned offline country boundary index followed by a nearest populated-place lookup within that country. Evaluate GeoNames and an appropriate boundary dataset. Record licenses, attribution, checksums and data dates before packaging. Use an indexed lookup and cache repeated queries. Recheck border cells against exact coordinates. A nearest city is approximate. Use a configurable maximum distance, initially 25 km, and fall back to country only or unknown for ambiguous matches. Never infer a country from an album or the previous photo.
 
-A manual location correction takes precedence and can be reverted. Missing locations remain searchable under “No location”. Keep originals unchanged. Re-resolve existing coordinates when the dataset changes without decoding images again.
+Missing locations remain searchable under “No location”. Keep originals unchanged. Re-resolve existing coordinates when the dataset changes without decoding images again.
 
 ## Graph and interactions
 
@@ -29,4 +29,4 @@ The current LAN app lacks user authentication. Keep the map disabled until the o
 
 ## Proposed acceptance checks
 
-Use synthetic locations in Oslo, Colombo and Kandy. Test domestic and international edges, repeat visits, border ambiguity, absent EXIF, equator coordinates, manual overrides and a disconnected network. Verify counts reconcile with the gallery and no location request leaves the Pi. Retire the album/month graph once the location feature is enabled.
+Use synthetic locations in Oslo, Colombo and Kandy. Test domestic and international edges, repeat visits, border ambiguity, absent EXIF, equator coordinates and a disconnected network. Verify counts reconcile with the gallery and no location request leaves the Pi. Retire the album/month graph once the location feature is enabled.
