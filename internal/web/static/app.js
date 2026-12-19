@@ -77,6 +77,9 @@
 
   let mapData={state:'loading'},mapAlbum,mapRequest=0,mapChecked=0
   const placeNames=new Map()
+  let tagsData={state:'disabled',tags:[]},tagsAlbum,tagsRequest=0,tagsChecked=0
+  const photoTags=new Map()
+  let dupState='unknown',dupData={state:'disabled',groups:[]},dupAlbum,dupRequest=0
   function refreshAtlas(changed) {
     if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
     mapChecked=Date.now()
@@ -101,6 +104,64 @@
     load()
   }
 
+  function refreshTags(changed) {
+    if(!changed&&Date.now()-tagsChecked<REFRESH_MS-1000)return
+    tagsChecked=Date.now()
+    const album=state.album,request=++tagsRequest
+    if(tagsAlbum!==album){
+      tagsAlbum=album
+      photoTags.clear()
+    }
+    async function load(){
+      let data
+      try { data=await getJSON('/api/tags?album='+encodeURIComponent(album)) }
+      catch { data={state:'unavailable',tags:[]} }
+      if(request!==tagsRequest||album!==state.album)return
+      const prevState=tagsData.state
+      const same=JSON.stringify(data)===JSON.stringify(tagsData)
+      tagsData=data
+      if(data.state==='ready'&&!searchHints.includes('tags'))searchHints.push('tags')
+      if(same)return
+      photoTags.clear()
+      for(const t of data.tags||[]){
+        for(const id of t.photos||[]){
+          let set=photoTags.get(id)
+          if(!set){set=new Set();photoTags.set(id,set)}
+          set.add(t.value)
+        }
+      }
+      if(search.value.trim())renderGallery()
+      if(prevState!==data.state)viewer.refreshTags?.()
+    }
+    load()
+  }
+
+  async function refreshDuplicates(force) {
+    if(dupState==='disabled')return
+    const album=state.album
+    if(!force&&dupAlbum===album&&dupState!=='unknown')return
+    dupAlbum=album
+    const request=++dupRequest
+    try {
+      const data=await getJSON('/api/duplicates?album='+encodeURIComponent(album))
+      if(request!==dupRequest||album!==state.album)return
+      dupData=data||{state:'unavailable',groups:[]}
+      dupState=dupData.state||'unavailable'
+    } catch {
+      if(request!==dupRequest||album!==state.album)return
+      dupData={state:'unavailable',groups:[]}
+      dupState='unavailable'
+    }
+    const btn=$('duplicates-btn')
+    if(dupState==='ready'){
+      const count=(dupData.groups||[]).length
+      btn.textContent='Duplicates ('+count.toLocaleString()+')'
+      btn.hidden=false
+    }else{
+      btn.hidden=true
+    }
+  }
+
   async function loadPhotos() {
     clearTimeout(state.pollTimer);
     const gallery = $('gallery');
@@ -116,6 +177,8 @@
             old.album === p.album && old.name === p.name && old.format === p.format;
         });
       refreshAtlas(!samePhotos);
+      refreshTags(!samePhotos);
+      if (!samePhotos || dupState === 'unknown') refreshDuplicates(!samePhotos);
       if (samePhotos) {
         // Keep the grid mounted during polling. Filtered results share these objects.
         incoming.forEach((p, i) => {
@@ -244,20 +307,22 @@
   }
 
   let processingTimer, processingRequest;
-  async function pollProcessing() {
+  function pollProcessing() {
     clearTimeout(processingTimer);
     processingRequest?.abort();
     if (document.hidden || !preferences.matches(':popover-open')) return;
+    refreshDuplicates(true);
     const request = processingRequest = new AbortController();
-    try {
-      const res = await fetch('/api/processing/status', { cache: 'no-store', signal: request.signal });
-      if (!res.ok) throw new Error('Status unavailable');
-      const status = await res.json();
-      if (!request.signal.aborted) showProcessing(status);
-    } catch {
-      if (!request.signal.aborted) showProcessing(null);
-    }
-    if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
+    fetch('/api/processing/status', { cache: 'no-store', signal: request.signal })
+      .then((res) => { if (!res.ok) throw new Error('Status unavailable'); return res.json(); })
+      .then((status) => {
+        if (!request.signal.aborted) showProcessing(status);
+        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) showProcessing(null);
+        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
+      });
   }
   preferences.addEventListener('toggle', pollProcessing);
   document.addEventListener('visibilitychange', pollProcessing);
@@ -454,7 +519,7 @@ follow()
   window.addEventListener('resize',track)
   function renderGallery(){
     const query=search.value.trim().toLowerCase()
-    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':''].join(' ').toLowerCase().includes(query))
+    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])]].join(' ').toLowerCase().includes(query))
     if($('order').selectedIndex)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
     $('collection').textContent=state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
@@ -473,7 +538,8 @@ follow()
     updateAtlas(cards,mapData)
     if(!cards.length){
       $('products').textContent=''
-      showMessage(query?'No matching photos':'No photos yet',query?'Try another name, album or date.':'Upload photos to get started.')
+      const emptyHint=tagsData.state==='ready'?'Try another name, album, tag or date.':'Try another name, album or date.'
+      showMessage(query?'No matching photos':'No photos yet',query?emptyHint:'Upload photos to get started.')
       return
     }
     track()
@@ -532,12 +598,42 @@ follow()
     const root = $('viewer');
     const img = $('v-img');
     const loading = $('v-loading');
+    const tagsBox = $('v-tags');
     let index = -1;
+    let currentPhoto = null;
     let opener = null;
     let largeTimer = 0;
     let spinnerTimer = 0;
     let token = 0;
     let pushed = false;
+
+    function clearTags() {
+      tagsBox.hidden = true;
+      tagsBox.replaceChildren();
+    }
+
+    function renderTags(list) {
+      if (tagsData.state !== 'ready' || !list.length) {
+        clearTags();
+        return;
+      }
+      tagsBox.hidden = false;
+      tagsBox.replaceChildren(...list.map((item) => el('span', 'v-tag', item.value)));
+    }
+
+    async function loadPhotoTags(p, t) {
+      if (tagsData.state !== 'ready') {
+        clearTags();
+        return;
+      }
+      try {
+        const data = await getJSON('/api/photos/' + encodeURIComponent(p.id) + '/tags');
+        if (t !== token) return;
+        renderTags(Array.isArray(data.tags) ? data.tags : []);
+      } catch {
+        if (t === token) clearTags();
+      }
+    }
 
     function open(i, fromTile) {
       opener = fromTile || document.activeElement;
@@ -558,6 +654,7 @@ follow()
       clearTimeout(largeTimer);
       clearTimeout(spinnerTimer);
       loading.hidden = true;
+      clearTags();
       token++;
       img.removeAttribute('src');
       document.body.classList.remove('viewer-open');
@@ -566,10 +663,11 @@ follow()
       pushed = false;
       // Return focus to the tile that was opened, even if the grid was
       // re-rendered meanwhile.
-      const p = state.photos[index];
+      const p = currentPhoto || state.photos[index];
       const t = p && state.tiles.get(p.id);
       (t && t.isConnected ? t : opener)?.focus?.();
       index = -1;
+      currentPhoto = null;
     }
 
     function show(i) {
@@ -577,6 +675,7 @@ follow()
       stage.classList.remove("enlarged");
       index = i;
       const p = state.photos[i];
+      currentPhoto = p;
       $('v-name').textContent = p.name;
       $('v-name').dataset.id = p.id; // lets refresh() find it again
       const dl = $('v-download');
@@ -596,6 +695,7 @@ follow()
         clearTimeout(spinnerTimer);
         spinnerTimer = setTimeout(() => { if (t === token) loading.hidden = false; }, SPINNER_DELAY_MS);
       }
+      loadPhotoTags(p, t);
       strip();
       preload(i + 1);
       preload(i - 1);
@@ -672,10 +772,15 @@ follow()
 
     // Keep the open photo in view when the list refreshes underneath.
     function refresh() {
-      if (root.hidden || index < 0) return;
+      if (root.hidden || !currentPhoto) return;
       const id = $('v-name').dataset.id;
       const i = state.photos.findIndex((p) => p.id === id);
-      if (i >= 0 && i !== index) index = i;
+      if (i >= 0) index = i;
+    }
+
+    function refreshTagsView() {
+      if (root.hidden || !currentPhoto) return;
+      loadPhotoTags(currentPhoto, token);
     }
 
     const focusables = () => [...root.querySelectorAll('a[href], button:not(:disabled)')]
@@ -719,7 +824,71 @@ follow()
       if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) show(index + (dx < 0 ? 1 : -1));
     }, { passive: true });
 
-    return { open, close, refresh };
+    return { open, close, refresh, refreshTags: refreshTagsView };
+  })();
+
+  // ---------- Duplicates (read-only) ----------
+
+  (() => {
+    const dialog = $('duplicates-dialog');
+    const btn = $('duplicates-btn');
+    const list = $('dup-list');
+    const closeBtn = $('dup-close');
+
+    function render() {
+      const groups = dupData.groups || [];
+      if (!groups.length) {
+        list.replaceChildren(el('p', 'dup-empty', 'No duplicate candidates found in this view.'));
+        return;
+      }
+      const byId = new Map(state.source.map((p) => [p.id, p]));
+      const sections = groups.map((g) => {
+        const sec = el('div', 'dup-group');
+        const badge = el('span', 'dup-badge', g.method === 'exact' ? 'Exact copy' : 'Similar');
+        badge.dataset.method = g.method;
+        const row = el('div', 'dup-row');
+        for (const id of g.photos || []) {
+          const p = byId.get(id);
+          const card = el('button', 'dup-card');
+          card.type = 'button';
+          const im = el('img');
+          im.alt = '';
+          im.loading = 'lazy';
+          im.src = p ? p.thumb : '/api/photos/' + encodeURIComponent(id) + '/thumb';
+          const name = el('span', 'dup-card-name', p ? p.name : id);
+          const metaText = p ? [p.album, p.width + '×' + p.height, fmtSize(p.size)].join(' · ') : '';
+          const meta = el('span', 'dup-card-meta', metaText);
+          card.append(im, name, meta);
+          card.addEventListener('click', () => {
+            dialog.close();
+            let idx = state.photos.findIndex((item) => item.id === id);
+            if (idx < 0 && byId.has(id)) {
+              placeReturn = null;
+              search.value = '';
+              renderGallery();
+              idx = state.photos.findIndex((item) => item.id === id);
+            }
+            if (idx >= 0) viewer.open(idx, state.tiles.get(id));
+          });
+          row.append(card);
+        }
+        sec.append(badge, row);
+        return sec;
+      });
+      list.replaceChildren(...sections);
+    }
+
+    btn.addEventListener('click', async () => {
+      if (preferences.matches(':popover-open')) preferences.hidePopover();
+      await refreshDuplicates(true);
+      if (dupState !== 'ready') return;
+      render();
+      if (!dialog.open) dialog.showModal();
+    });
+    closeBtn.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
   })();
 
   // ---------- Upload ----------

@@ -655,3 +655,96 @@ func TestMapDateRangeFilter(t *testing.T) {
 		t.Fatalf("inverted range status=%d, want 400", code)
 	}
 }
+
+func TestTagsAndDuplicatesDisabledByDefault(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	id := e.lib.All()[0].ID
+
+	rec := e.get("/api/tags")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"disabled"`) || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("tags disabled response: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = e.get("/api/duplicates")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"disabled"`) || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("duplicates disabled response: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.get("/api/photos/" + id + "/tags"); rec.Code != http.StatusNotFound {
+		t.Fatalf("photo tags disabled GET = %d, want 404", rec.Code)
+	}
+	req := httptest.NewRequest("POST", "/api/photos/"+id+"/tags", strings.NewReader(`{"action":"add","value":"dog"}`))
+	if rec := e.do(req); rec.Code != http.StatusNotFound {
+		t.Fatalf("photo tags disabled POST = %d, want 404", rec.Code)
+	}
+}
+
+func TestTagsAndDuplicatesEndpoints(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	id := e.lib.All()[0].ID
+
+	e.srv.Tags = func(_ context.Context, photos []*library.Photo) (processing.TagsData, error) {
+		return processing.TagsData{
+			State: "ready",
+			Tags:  []processing.TagSummary{{Value: "dog", Count: len(photos), Photos: []string{photos[0].ID}}},
+		}, nil
+	}
+	e.srv.PhotoTags = func(_ context.Context, _ *library.Photo) ([]processing.PhotoTag, error) {
+		return []processing.PhotoTag{{Value: "dog", Origin: "manual", Decision: "accepted"}}, nil
+	}
+	e.srv.UpdatePhotoTag = func(_ context.Context, _ *library.Photo, req processing.TagAction) ([]processing.PhotoTag, error) {
+		switch req.Action {
+		case "bad":
+			return nil, processing.ErrInvalidTagAction
+		case "invalid":
+			return nil, processing.ErrInvalidTag
+		case "missing":
+			return nil, processing.ErrTagNotFound
+		case "unindexed":
+			return nil, processing.ErrPhotoNotIndexed
+		default:
+			return []processing.PhotoTag{{Value: req.Value, Origin: "manual", Decision: "accepted"}}, nil
+		}
+	}
+	e.srv.Duplicates = func(_ context.Context, photos []*library.Photo) (processing.DuplicatesData, error) {
+		return processing.DuplicatesData{
+			State:  "ready",
+			Groups: []processing.DuplicateGroup{{Method: "exact", Photos: []string{photos[0].ID}}},
+		}, nil
+	}
+
+	if rec := e.get("/api/tags"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"value":"dog"`) {
+		t.Fatalf("GET /api/tags = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.get("/api/tags?album=nope"); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /api/tags unknown album = %d, want 404", rec.Code)
+	}
+	if rec := e.get("/api/photos/" + id + "/tags"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"value":"dog"`) {
+		t.Fatalf("GET photo tags = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"action":"add","value":"cat"}`, http.StatusOK},
+		{`{"action":"add","value":"cat","extra":1}`, http.StatusBadRequest},
+		{`{"action":"add","value":"cat"} {}`, http.StatusBadRequest},
+		{`{"action":"bad","value":"cat"}`, http.StatusBadRequest},
+		{`{"action":"invalid","value":"cat"}`, http.StatusBadRequest},
+		{`{"action":"missing","value":"cat"}`, http.StatusNotFound},
+		{`{"action":"unindexed","value":"cat"}`, http.StatusConflict},
+	} {
+		req := httptest.NewRequest("POST", "/api/photos/"+id+"/tags", strings.NewReader(tc.body))
+		if rec := e.do(req); rec.Code != tc.want {
+			t.Errorf("POST %s = %d, want %d (%s)", tc.body, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+	if rec := e.get("/api/duplicates"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"method":"exact"`) {
+		t.Fatalf("GET /api/duplicates = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.get("/api/duplicates?album=nope"); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /api/duplicates unknown album = %d, want 404", rec.Code)
+	}
+}

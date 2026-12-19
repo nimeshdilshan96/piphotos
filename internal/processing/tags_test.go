@@ -22,6 +22,17 @@ func TestTagSuggestions(t *testing.T) {
 	if _, err := out.Write(make([]byte, 8193)); err == nil || !out.overflow {
 		t.Fatal("unbounded output")
 	}
+	multi, err := decodeSuggestions([]byte(`[{"label":"Living Room","confidence":0.82},{"label":"ice cream","confidence":0.5}]`))
+	if err != nil || len(multi) != 2 || multi[0].value != "living room" || multi[1].value != "ice cream" {
+		t.Fatalf("multi-word labels failed: %+v %v", multi, err)
+	}
+	seen := make(map[string]bool, len(vocabulary))
+	for _, label := range vocabulary {
+		if seen[label] {
+			t.Fatalf("duplicate vocabulary label: %q", label)
+		}
+		seen[label] = true
+	}
 }
 func TestTaggerOptIn(t *testing.T) {
 	if engine, err := openTagger(Config{}); engine != nil || err != nil {

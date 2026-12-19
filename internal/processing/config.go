@@ -3,6 +3,7 @@ package processing
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ type Config struct {
 	Zone                                                                                   *time.Location
 	Start, End                                                                             int // minutes since local midnight
 	PlaceRadiusKM                                                                          float64
+	TagMinConfidence                                                                       float64
 	MissingGrace                                                                           time.Duration
 }
 
@@ -34,7 +36,7 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 		TagsModel:          os.Getenv("PIPHOTOS_TAG_MODEL"),
 		TagsSHA256:         os.Getenv("PIPHOTOS_TAG_MODEL_SHA256"),
 		TagsVersion:        os.Getenv("PIPHOTOS_TAG_MODEL_VERSION"),
-		PlaceRadiusKM:      25, MissingGrace: 30 * 24 * time.Hour,
+		PlaceRadiusKM:      25, TagMinConfidence: 0.35, MissingGrace: 30 * 24 * time.Hour,
 	}
 	if on != "" && on != "true" && on != "false" {
 		return c, fmt.Errorf("invalid_processing_switch")
@@ -73,6 +75,13 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 			return c, fmt.Errorf("invalid_missing_grace")
 		}
 		c.MissingGrace = time.Duration(days) * 24 * time.Hour
+	}
+	if v := os.Getenv("PIPHOTOS_TAG_MIN_CONFIDENCE"); v != "" {
+		threshold, err := strconv.ParseFloat(v, 64)
+		if err != nil || math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold < 0 || threshold > 1 {
+			return c, fmt.Errorf("invalid_tag_min_confidence")
+		}
+		c.TagMinConfidence = threshold
 	}
 	return c, nil
 }
