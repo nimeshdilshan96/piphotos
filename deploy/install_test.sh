@@ -64,7 +64,11 @@ HASH_AFTER="$(sha256_file "${PHOTOS}/sample.jpg")"
 assert_eq "$HASH_AFTER" "$HASH_BEFORE" "original photo hash unchanged"
 [[ -x "${ROOT1}/usr/local/bin/piphotos" ]] || { echo "FAIL: binary not executable" >&2; exit 1; }
 [[ -f "${ROOT1}/etc/systemd/system/piphotos.service" ]] || { echo "FAIL: service file missing" >&2; exit 1; }
-STATE_MODE="$(stat -f '%Lp' "${S1}/state" 2>/dev/null || stat -c '%a' "${S1}/state")"
+if stat -c '%a' "${S1}/state" >/dev/null 2>&1; then
+  STATE_MODE="$(stat -c '%a' "${S1}/state")"
+else
+  STATE_MODE="$(stat -f '%Lp' "${S1}/state")"
+fi
 assert_eq "$STATE_MODE" "700" "state dir mode must be 0700"
 assert_contains "${ROOT1}/etc/default/piphotos" "PIPHOTOS_MAP=false" "map disabled"
 assert_contains "${ROOT1}/etc/default/piphotos" "PIPHOTOS_INITIAL_BACKFILL=true" "backfill enabled"
