@@ -53,7 +53,8 @@ func main() {
 		workers      = flag.Int("workers", envInt("PIPHOTOS_WORKERS", 1), "concurrent thumbnail jobs; keep at 1 on a 1 GB Pi (env PIPHOTOS_WORKERS)")
 		backupStamp  = flag.String("backup-stamp", envOr("PIPHOTOS_BACKUP_STAMP", ""), "optional file whose mtime is the last backup time, shown in the header (env PIPHOTOS_BACKUP_STAMP)")
 		pregen       = flag.Bool("pregen", envOr("PIPHOTOS_PREGEN", "true") == "true", "pre-generate small thumbnails in the background (env PIPHOTOS_PREGEN)")
-		restoreState = flag.String("restore-state", "", "restore a verified SQLite state snapshot into PIPHOTOS_STATE and exit")
+		restoreState    = flag.String("restore-state", "", "restore a verified SQLite state snapshot into PIPHOTOS_STATE and exit")
+		reclusterPeople = flag.Bool("recluster-people", false, "re-cluster unnamed suggested faces using centroid matching and exit")
 	)
 	flag.Parse()
 	if *maxUploadMB < 1 {
@@ -72,6 +73,23 @@ func main() {
 			log.Fatalf("restore state: %v", err)
 		}
 		log.Print("processing: state restored")
+		return
+	}
+	if *reclusterPeople {
+		stateDir := envOr("PIPHOTOS_STATE", "/var/lib/piphotos/state")
+		threshold := 0.45
+		if v := os.Getenv("PIPHOTOS_FACE_MATCH_THRESHOLD"); v != "" {
+			parsed, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				log.Fatalf("PIPHOTOS_FACE_MATCH_THRESHOLD: %v", err)
+			}
+			threshold = parsed
+		}
+		clusters, merges, err := processing.ReclusterPeople(context.Background(), stateDir, *photosDir, *cacheDir, "", threshold)
+		if err != nil {
+			log.Fatalf("recluster people: %v", err)
+		}
+		log.Printf("processing: reclustered people clusters=%d merges=%d threshold=%.3f", clusters, merges, threshold)
 		return
 	}
 

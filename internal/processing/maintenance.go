@@ -76,6 +76,11 @@ func (s *Service) maintain(ctx context.Context, w window) error {
 			WHERE date=?`, now.Unix(), day); err != nil {
 			return err
 		}
+		if s.cfg.People && s.faces != nil {
+			if _, err := consolidatePeopleTx(ctx, tx, s.faces.version, s.cfg.FaceMatchThreshold); err != nil {
+				return err
+			}
+		}
 		return tx.QueryRowContext(ctx, "SELECT completed,failed FROM runs WHERE date=?", day).Scan(&completed, &failed)
 	})
 	if err != nil {

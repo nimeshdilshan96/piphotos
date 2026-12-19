@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -89,6 +90,84 @@ func (s *Service) runFacesJob(ctx context.Context, j *work) result {
 	}}
 }
 
+type personCluster struct {
+	id             int64
+	name           string
+	sum            []float32
+	centroid       []float32
+	count          int
+	photos         map[int64]bool
+	rejectedPeople map[int64]bool
+}
+
+func (c *personCluster) add(vec []float32, photoID int64) {
+	if len(vec) == 0 {
+		return
+	}
+	if len(c.sum) == 0 {
+		c.sum = make([]float32, len(vec))
+	}
+	if len(c.sum) == len(vec) {
+		for i, v := range vec {
+			c.sum[i] += v
+		}
+		c.centroid = normalizeVec(c.sum)
+	}
+	c.count++
+	if photoID > 0 {
+		if c.photos == nil {
+			c.photos = make(map[int64]bool)
+		}
+		c.photos[photoID] = true
+	}
+}
+
+func (c *personCluster) mergeFrom(other *personCluster) {
+	if len(other.sum) > 0 && len(c.sum) == len(other.sum) {
+		for i, v := range other.sum {
+			c.sum[i] += v
+		}
+		c.centroid = normalizeVec(c.sum)
+	} else if len(c.sum) == 0 && len(other.sum) > 0 {
+		c.sum = append([]float32(nil), other.sum...)
+		c.centroid = normalizeVec(c.sum)
+	}
+	c.count += other.count
+	if c.photos == nil {
+		c.photos = make(map[int64]bool)
+	}
+	for pid := range other.photos {
+		c.photos[pid] = true
+	}
+	if len(other.rejectedPeople) > 0 {
+		if c.rejectedPeople == nil {
+			c.rejectedPeople = make(map[int64]bool)
+		}
+		for pid := range other.rejectedPeople {
+			c.rejectedPeople[pid] = true
+		}
+	}
+}
+
+func normalizeVec(v []float32) []float32 {
+	if len(v) == 0 {
+		return nil
+	}
+	var nsq float64
+	for _, x := range v {
+		nsq += float64(x) * float64(x)
+	}
+	if nsq <= 1e-12 {
+		return nil
+	}
+	inv := float32(1.0 / math.Sqrt(nsq))
+	out := make([]float32, len(v))
+	for i, x := range v {
+		out[i] = x * inv
+	}
+	return out
+}
+
 func (s *Service) storeDetectedFaces(ctx context.Context, tx *sql.Tx, photoID, revision int64, modelVersion string, faces []detectedFace) error {
 	if len(faces) == 0 {
 		return nil
@@ -117,12 +196,9 @@ func (s *Service) storeDetectedFaces(ctx context.Context, tx *sql.Tx, photoID, r
 	}
 	rows.Close()
 
-	// Load existing same-model embeddings for incremental clustering.
-	type existingFace struct {
-		person int64
-		vec    []float32
-	}
-	var existing []existingFace
+	// Load per-person centroids from same-model embeddings to prevent
+	// single-linkage chaining/drift.
+	clusters := make(map[int64]*personCluster)
 	erows, err := tx.QueryContext(ctx, `
 		SELECT f.person, f.embedding FROM faces f
 		JOIN photos p ON p.id=f.photo AND p.revision=f.revision AND p.missing_at IS NULL
@@ -139,7 +215,12 @@ func (s *Service) storeDetectedFaces(ctx context.Context, tx *sql.Tx, photoID, r
 			return err
 		}
 		if vec := decodeEmbedding(blob); len(vec) > 0 {
-			existing = append(existing, existingFace{person: pid, vec: vec})
+			pc := clusters[pid]
+			if pc == nil {
+				pc = &personCluster{id: pid}
+				clusters[pid] = pc
+			}
+			pc.add(vec, 0)
 		}
 	}
 	if err := erows.Err(); err != nil {
@@ -194,18 +275,18 @@ func (s *Service) storeDetectedFaces(ctx context.Context, tx *sql.Tx, photoID, r
 		}
 		rrows.Close()
 
-		// Find highest-scoring person by best face cosine similarity.
+		// Find highest-scoring person by centroid cosine similarity.
 		bestPerson := int64(0)
 		bestScore := s.cfg.FaceMatchThreshold
 		first := true
-		for _, ef := range existing {
-			if usedPeople[ef.person] || rejected[ef.person] {
+		for pid, pc := range clusters {
+			if usedPeople[pid] || rejected[pid] || len(pc.centroid) == 0 {
 				continue
 			}
-			sim := cosineSimilarity(f.embedding, ef.vec)
-			if sim >= s.cfg.FaceMatchThreshold && (first || sim > bestScore) {
+			sim := cosineSimilarity(f.embedding, pc.centroid)
+			if sim >= s.cfg.FaceMatchThreshold && (first || sim > bestScore || (sim == bestScore && pid < bestPerson)) {
 				bestScore = sim
-				bestPerson = ef.person
+				bestPerson = pid
 				first = false
 			}
 		}
@@ -223,7 +304,12 @@ func (s *Service) storeDetectedFaces(ctx context.Context, tx *sql.Tx, photoID, r
 			return err
 		}
 		usedPeople[bestPerson] = true
-		existing = append(existing, existingFace{person: bestPerson, vec: f.embedding})
+		pc := clusters[bestPerson]
+		if pc == nil {
+			pc = &personCluster{id: bestPerson}
+			clusters[bestPerson] = pc
+		}
+		pc.add(f.embedding, photoID)
 	}
 	return nil
 }
@@ -537,4 +623,378 @@ func (s *Service) PurgePeople(ctx context.Context) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO people_purges(purged_at,scope) VALUES(?, 'all')`, time.Now().Unix())
 		return err
 	})
+}
+
+func consolidatePeopleTx(ctx context.Context, tx *sql.Tx, modelVersion string, threshold float64) (int, error) {
+	mergeThreshold := threshold + 0.03
+	if mergeThreshold > 0.95 {
+		mergeThreshold = 0.95
+	}
+	clusters := make(map[int64]*personCluster)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT f.id, f.person, coalesce(pe.name,''), f.photo, f.embedding
+		FROM faces f
+		JOIN people pe ON pe.id=f.person
+		JOIN photos p ON p.id=f.photo AND p.revision=f.revision AND p.missing_at IS NULL
+		WHERE f.model=? AND f.person IS NOT NULL AND f.status<>'excluded' AND f.embedding IS NOT NULL`,
+		modelVersion)
+	if err != nil {
+		return 0, err
+	}
+	facePerson := make(map[int64]int64)
+	for rows.Next() {
+		var fid, pid, photoID int64
+		var name string
+		var blob []byte
+		if err := rows.Scan(&fid, &pid, &name, &photoID, &blob); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		vec := decodeEmbedding(blob)
+		if len(vec) == 0 {
+			continue
+		}
+		pc := clusters[pid]
+		if pc == nil {
+			pc = &personCluster{
+				id:     pid,
+				name:   strings.TrimSpace(name),
+				photos: make(map[int64]bool),
+			}
+			clusters[pid] = pc
+		}
+		pc.add(vec, photoID)
+		facePerson[fid] = pid
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	rrows, err := tx.QueryContext(ctx, `SELECT face, person FROM face_rejections`)
+	if err != nil {
+		return 0, err
+	}
+	for rrows.Next() {
+		var fid, rejPID int64
+		if err := rrows.Scan(&fid, &rejPID); err != nil {
+			rrows.Close()
+			return 0, err
+		}
+		if ownerPID, ok := facePerson[fid]; ok {
+			if pc := clusters[ownerPID]; pc != nil {
+				if pc.rejectedPeople == nil {
+					pc.rejectedPeople = make(map[int64]bool)
+				}
+				pc.rejectedPeople[rejPID] = true
+			}
+		}
+	}
+	if err := rrows.Err(); err != nil {
+		rrows.Close()
+		return 0, err
+	}
+	rrows.Close()
+
+	hasSharedPhoto := func(a, b *personCluster) bool {
+		if len(a.photos) > len(b.photos) {
+			a, b = b, a
+		}
+		for pid := range a.photos {
+			if b.photos[pid] {
+				return true
+			}
+		}
+		return false
+	}
+
+	pickOrder := func(a, b *personCluster) (dst, src *personCluster) {
+		switch {
+		case a.name != "" && b.name == "":
+			return a, b
+		case b.name != "" && a.name == "":
+			return b, a
+		case a.count > b.count:
+			return a, b
+		case b.count > a.count:
+			return b, a
+		case a.id < b.id:
+			return a, b
+		default:
+			return b, a
+		}
+	}
+
+	merges := 0
+	for {
+		ids := make([]int64, 0, len(clusters))
+		for id := range clusters {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+		var bestDst, bestSrc *personCluster
+		bestSim := mergeThreshold
+		found := false
+		for i := 0; i < len(ids); i++ {
+			a := clusters[ids[i]]
+			if len(a.centroid) == 0 {
+				continue
+			}
+			for j := i + 1; j < len(ids); j++ {
+				b := clusters[ids[j]]
+				if len(b.centroid) == 0 {
+					continue
+				}
+				if a.name != "" && b.name != "" {
+					continue
+				}
+				dst, src := pickOrder(a, b)
+				if a.rejectedPeople[b.id] || b.rejectedPeople[a.id] {
+					continue
+				}
+				if hasSharedPhoto(a, b) {
+					continue
+				}
+				sim := cosineSimilarity(a.centroid, b.centroid)
+				if sim >= mergeThreshold && (!found || sim > bestSim) {
+					bestSim = sim
+					bestDst = dst
+					bestSrc = src
+					found = true
+				}
+			}
+		}
+		if !found {
+			break
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE faces SET person=? WHERE person=?`, bestDst.id, bestSrc.id); err != nil {
+			return merges, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM face_rejections WHERE person=?`, bestSrc.id); err != nil {
+			return merges, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM people WHERE id=?`, bestSrc.id); err != nil {
+			return merges, err
+		}
+		bestDst.mergeFrom(bestSrc)
+		delete(clusters, bestSrc.id)
+		merges++
+	}
+	return merges, nil
+}
+
+// ReclusterPeople reassigns unnamed suggested faces using centroid matching
+// (highest-quality faces first) and consolidates split unnamed clusters while
+// preserving named people, confirmed faces, excluded faces, and rejections.
+func ReclusterPeople(ctx context.Context, stateDir, rootDir, cacheDir, modelVersion string, threshold float64) (int, int, error) {
+	if threshold < 0 || threshold > 1 {
+		return 0, 0, ErrInvalidPersonInput
+	}
+	st, err := openStore(ctx, stateDir, rootDir, cacheDir, "")
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() {
+		st.read.Close()
+		st.write.Close()
+	}()
+
+	var finalClusters, merges int
+	err = transaction(ctx, st.write, func(tx *sql.Tx) error {
+		mv := strings.TrimSpace(modelVersion)
+		if mv == "" {
+			err := tx.QueryRowContext(ctx, `
+				SELECT model FROM faces
+				WHERE status<>'excluded' AND embedding IS NOT NULL
+				ORDER BY id DESC LIMIT 1`).Scan(&mv)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+
+		clusters := make(map[int64]*personCluster)
+		// Seed clusters from locked faces (confirmed or belonging to a named person).
+		lrows, err := tx.QueryContext(ctx, `
+			SELECT f.person, coalesce(pe.name,''), f.photo, f.embedding
+			FROM faces f
+			JOIN people pe ON pe.id=f.person
+			JOIN photos p ON p.id=f.photo AND p.revision=f.revision AND p.missing_at IS NULL
+			WHERE f.model=? AND f.person IS NOT NULL AND f.status<>'excluded' AND f.embedding IS NOT NULL
+			  AND (f.status='confirmed' OR (pe.name IS NOT NULL AND trim(pe.name)<>''))`,
+			mv)
+		if err != nil {
+			return err
+		}
+		for lrows.Next() {
+			var pid, photoID int64
+			var name string
+			var blob []byte
+			if err := lrows.Scan(&pid, &name, &photoID, &blob); err != nil {
+				lrows.Close()
+				return err
+			}
+			vec := decodeEmbedding(blob)
+			if len(vec) == 0 {
+				continue
+			}
+			pc := clusters[pid]
+			if pc == nil {
+				pc = &personCluster{
+					id:     pid,
+					name:   strings.TrimSpace(name),
+					photos: make(map[int64]bool),
+				}
+				clusters[pid] = pc
+			}
+			pc.add(vec, photoID)
+		}
+		if err := lrows.Err(); err != nil {
+			lrows.Close()
+			return err
+		}
+		lrows.Close()
+
+		// Load unlocked faces ordered by quality DESC, id ASC.
+		type faceRec struct {
+			id      int64
+			photoID int64
+			vec     []float32
+		}
+		var unlocked []faceRec
+		urows, err := tx.QueryContext(ctx, `
+			SELECT f.id, f.photo, f.embedding
+			FROM faces f
+			LEFT JOIN people pe ON pe.id=f.person
+			JOIN photos p ON p.id=f.photo AND p.revision=f.revision AND p.missing_at IS NULL
+			WHERE f.model=? AND f.status='suggested' AND f.embedding IS NOT NULL
+			  AND (f.person IS NULL OR pe.name IS NULL OR trim(pe.name)='')
+			ORDER BY f.quality DESC, f.id ASC`,
+			mv)
+		if err != nil {
+			return err
+		}
+		for urows.Next() {
+			var fid, photoID int64
+			var blob []byte
+			if err := urows.Scan(&fid, &photoID, &blob); err != nil {
+				urows.Close()
+				return err
+			}
+			if vec := decodeEmbedding(blob); len(vec) > 0 {
+				unlocked = append(unlocked, faceRec{id: fid, photoID: photoID, vec: vec})
+			}
+		}
+		if err := urows.Err(); err != nil {
+			urows.Close()
+			return err
+		}
+		urows.Close()
+
+		// Load face rejections map.
+		rejections := make(map[int64]map[int64]bool)
+		rrows, err := tx.QueryContext(ctx, `SELECT face, person FROM face_rejections`)
+		if err != nil {
+			return err
+		}
+		for rrows.Next() {
+			var fid, pid int64
+			if err := rrows.Scan(&fid, &pid); err != nil {
+				rrows.Close()
+				return err
+			}
+			m := rejections[fid]
+			if m == nil {
+				m = make(map[int64]bool)
+				rejections[fid] = m
+			}
+			m[pid] = true
+		}
+		if err := rrows.Err(); err != nil {
+			rrows.Close()
+			return err
+		}
+		rrows.Close()
+
+		now := time.Now().Unix()
+		for _, f := range unlocked {
+			rej := rejections[f.id]
+			bestPerson := int64(0)
+			bestScore := threshold
+			first := true
+			for pid, pc := range clusters {
+				if pc.photos[f.photoID] || rej[pid] || len(pc.centroid) == 0 {
+					continue
+				}
+				sim := cosineSimilarity(f.vec, pc.centroid)
+				if sim >= threshold && (first || sim > bestScore || (sim == bestScore && pid < bestPerson)) {
+					bestScore = sim
+					bestPerson = pid
+					first = false
+				}
+			}
+			if bestPerson == 0 {
+				pres, err := tx.ExecContext(ctx, `INSERT INTO people(name,cover_face,created_at) VALUES(NULL,?,?)`, f.id, now)
+				if err != nil {
+					return err
+				}
+				bestPerson, err = pres.LastInsertId()
+				if err != nil {
+					return err
+				}
+				clusters[bestPerson] = &personCluster{
+					id:     bestPerson,
+					photos: make(map[int64]bool),
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE faces SET person=? WHERE id=?`, bestPerson, f.id); err != nil {
+				return err
+			}
+			clusters[bestPerson].add(f.vec, f.photoID)
+		}
+
+		// Remove orphaned unnamed people and stale rejection targets.
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM people
+			WHERE (name IS NULL OR trim(name)='')
+			  AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.person=people.id AND f.status<>'excluded')`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM face_rejections
+			WHERE NOT EXISTS (SELECT 1 FROM people p WHERE p.id=face_rejections.person)`); err != nil {
+			return err
+		}
+
+		merges, err = consolidatePeopleTx(ctx, tx, mv, threshold)
+		if err != nil {
+			return err
+		}
+
+		// Refresh cover_face for unnamed people whose cover_face no longer belongs to them.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE people
+			SET cover_face = (
+				SELECT f.id FROM faces f
+				WHERE f.person=people.id AND f.status<>'excluded'
+				ORDER BY f.quality DESC, f.id ASC LIMIT 1
+			)
+			WHERE (name IS NULL OR trim(name)='')
+			  AND NOT EXISTS (
+				SELECT 1 FROM faces f
+				WHERE f.id=people.cover_face AND f.person=people.id AND f.status<>'excluded'
+			  )`); err != nil {
+			return err
+		}
+
+		return tx.QueryRowContext(ctx, `
+			SELECT count(DISTINCT f.person) FROM faces f
+			JOIN photos p ON p.id=f.photo AND p.revision=f.revision AND p.missing_at IS NULL
+			WHERE f.person IS NOT NULL AND f.status<>'excluded'`).Scan(&finalClusters)
+	})
+	return finalClusters, merges, err
 }
