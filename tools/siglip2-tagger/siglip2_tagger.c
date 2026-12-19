@@ -27,7 +27,8 @@
 #endif
 
 #define MAX_JPEG_BYTES (4u * 1024u * 1024u)
-#define MAX_LABELS 64
+#define MAX_LABELS 256
+#define MAX_EMIT_LABELS 16
 #define LABEL_SLOT 32
 #define ALIGN64(x) (((size_t)(x) + 63u) & ~(size_t)63u)
 
@@ -746,8 +747,9 @@ int main(int argc, char **argv) {
     }
     qsort(items, C, sizeof(LabelScore), cmp_label_score);
 
+    uint32_t emit = C < MAX_EMIT_LABELS ? C : MAX_EMIT_LABELS;
     putchar('[');
-    for (uint32_t c = 0; c < C; c++) {
+    for (uint32_t c = 0; c < emit; c++) {
         if (c > 0) putchar(',');
         printf("{\"label\":\"%s\",\"confidence\":%.4f}", items[c].label, items[c].score);
     }

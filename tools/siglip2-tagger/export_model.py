@@ -37,11 +37,17 @@ def pad64(buf: bytearray) -> None:
 
 def load_vocabulary(tags_go: pathlib.Path) -> list[str]:
     text = tags_go.read_text(encoding="utf-8")
-    m = re.search(r'var\s+vocabulary\s*=\s*strings\.Fields\("([^"]+)"\)', text)
+    m = re.search(r"var\s+vocabulary\s*=\s*\[\]string\s*\{([^}]+)\}", text, re.S)
     if not m:
-        raise RuntimeError(f"Could not parse vocabulary from {tags_go}")
-    labels = m.group(1).split()
+        raise RuntimeError(f"Could not parse vocabulary slice from {tags_go}")
+    labels = re.findall(r'"([^"]+)"', m.group(1))
+    if not labels:
+        raise RuntimeError(f"Empty vocabulary slice in {tags_go}")
+    seen = set()
     for lbl in labels:
+        if lbl in seen:
+            raise ValueError(f"Duplicate label in vocabulary: {lbl!r}")
+        seen.add(lbl)
         if len(lbl.encode("ascii")) >= LABEL_SLOT:
             raise ValueError(f"Label too long for {LABEL_SLOT}-byte slot: {lbl!r}")
     return labels
@@ -70,16 +76,142 @@ def append_q8(buf: bytearray, weight: np.ndarray, bias: np.ndarray | None = None
         pad64(buf)
 
 
+LABEL_PROMPTS: dict[str, list[str]] = {
+    "airplane": ["a photo of an airplane.", "a passenger plane in the sky or at an airport."],
+    "airport": ["a photo inside an airport terminal.", "an airport gate or runway scene."],
+    "animal": ["a photo of an animal or wildlife.", "a close-up photograph of an animal."],
+    "apple": ["a photo of an apple fruit.", "a fresh red or green apple."],
+    "architecture": ["a photo of notable building architecture.", "an architectural facade or structure."],
+    "art": ["a framed painting or poster hanging on a wall.", "artwork displayed in a room or gallery."],
+    "autumn": ["an outdoor autumn scene with orange and yellow leaves.", "trees in fall foliage."],
+    "bag": ["a photo of a backpack, handbag, or shopping bag.", "a bag placed on a table or floor."],
+    "balcony": ["a photo taken from a balcony overlooking outdoors.", "an apartment balcony with a railing."],
+    "bar": ["a photo inside a bar or pub.", "drinks and stools at a bar counter."],
+    "beach": ["a photo of a sandy beach by the water.", "a coastal beach shoreline."],
+    "bedroom": ["a photo of a bedroom with a bed.", "a cozy indoor bedroom interior."],
+    "bicycle": ["a photo of a bicycle.", "a bike parked or being ridden outdoors."],
+    "bird": ["a photo of a bird.", "a wild bird perched or flying outdoors."],
+    "boat": ["a photo of a boat on water.", "a sailboat or small boat floating on the water."],
+    "book": ["a photo of a printed book.", "an open book or stack of books."],
+    "bottle": ["a photo of a glass or plastic bottle.", "bottles standing on a table or shelf."],
+    "bread": ["a photo of freshly baked bread or loaves.", "sliced bread or pastries on a plate."],
+    "breakfast": ["a photo of a breakfast meal on a table.", "morning breakfast food with eggs, toast, or fruit."],
+    "bridge": ["a photo of a bridge crossing water or a road.", "a large outdoor bridge structure."],
+    "building": ["an exterior photo of a building.", "a photograph of buildings on a street or skyline."],
+    "bus": ["a photo of a passenger bus.", "a city bus or coach on a road."],
+    "cafe": ["a photo inside a cozy cafe or coffee shop.", "a cafe table with drinks and pastries."],
+    "cake": ["a photo of a frosted cake or slice of cake.", "a birthday or dessert cake on a plate."],
+    "camera": ["a photo of a camera.", "a DSLR or mirrorless camera on a surface."],
+    "camping": ["a photo of a camping tent outdoors.", "a campsite in nature with a tent or campfire."],
+    "car": ["a photo of a car or automobile.", "a parked or moving car on a road."],
+    "castle": ["a photo of a historic castle or fortress.", "stone towers and walls of a castle."],
+    "cat": ["a photo of a domestic cat.", "a cute cat sitting or sleeping."],
+    "chair": ["a photo of a chair.", "a wooden or upholstered chair indoors."],
+    "church": ["a photo of a church or cathedral.", "a church building facade or interior."],
+    "city": ["a photo of a city skyline or urban downtown.", "a view of buildings and streets in a city."],
+    "clock": ["a photo of a wall clock or wristwatch.", "a clock face showing the time."],
+    "cloud": ["a photo of clouds in the sky.", "a cloudy sky outdoors."],
+    "coast": ["a photo of a coastline where land meets the sea.", "a rocky or sandy coastal shoreline."],
+    "coffee": ["a photo of a cup of coffee or latte.", "a mug of hot coffee on a table."],
+    "computer": ["a photo of a desktop computer monitor and keyboard.", "a computer workstation on a desk."],
+    "concert": ["a photo of a live music concert on stage.", "stage lights and a crowd at a concert."],
+    "desk": ["a photo of a work desk indoors.", "a desk with workspace items."],
+    "dessert": ["a photo of a sweet dessert on a plate.", "a dessert dish served after a meal."],
+    "dinner": ["a photo of a plated dinner meal on a table.", "an evening dinner spread of food."],
+    "dog": ["a photo of a pet dog.", "a dog outdoors or at home."],
+    "drink": ["a photo of a glass with a cold drink or cocktail.", "a beverage served in a glass."],
+    "fireworks": ["a photo of fireworks bursting in a night sky.", "bright colorful fireworks outdoors at night."],
+    "fish": ["a photo of a fish swimming in water.", "a fish in an aquarium, pond, or sea."],
+    "flower": ["a photo of a blooming flower.", "colorful flowers in close-up or a bouquet."],
+    "fog": ["a foggy outdoor landscape with mist.", "thick fog covering trees, hills, or a street."],
+    "food": ["a photo of a meal or dish of food on a plate.", "prepared food served to eat."],
+    "forest": ["a photo of a dense forest full of trees.", "a woodland trail surrounded by tall trees."],
+    "fruit": ["a photo of fresh fruit.", "a bowl or display of ripe fruits."],
+    "gaming": ["a photo of a video game console or gaming screen.", "a gaming setup with a tv and controller."],
+    "garden": ["a photo of a garden with flowers and plants.", "a backyard or botanical garden."],
+    "grass": ["a photo of green grass or a grassy lawn.", "an open field of grass outdoors."],
+    "guitar": ["a photo of an acoustic or electric guitar.", "a guitar instrument indoors or on stage."],
+    "harbor": ["a photo of a harbor or marina with boats.", "ships docked along a waterfront harbor."],
+    "headphones": ["a photo of headphones or earbuds.", "over-ear headphones resting on a desk."],
+    "hiking": ["a photo of a hiking trail in the mountains or woods.", "an outdoor hike through nature."],
+    "horse": ["a photo of a horse.", "a horse standing in a field or pasture."],
+    "hotel": ["a photo inside a hotel room or lobby.", "a neatly made bed in a hotel room."],
+    "ice cream": ["a photo of a scoop or cone of ice cream.", "ice cream dessert in a bowl or cone."],
+    "indoor": ["an indoor photo inside a home or room.", "a photograph taken indoors."],
+    "kitchen": ["a photo of a home kitchen with counters and appliances.", "a kitchen interior with cabinets."],
+    "lake": ["a photo of a calm lake surrounded by land.", "a scenic freshwater lake."],
+    "lamp": ["a photo of a glowing lamp or light.", "a lit decorative table lamp or globe lamp."],
+    "landscape": ["a wide outdoor landscape photograph.", "a scenic natural vista outdoors."],
+    "laptop": ["a photo of an open laptop computer.", "a notebook laptop on a table or desk."],
+    "library": ["a photo inside a library with bookshelves.", "rows of books on shelves in a library."],
+    "living room": ["a photo of a cozy living room.", "an indoor living room with a sofa and tv."],
+    "market": ["a photo of an outdoor market or food stalls.", "vendors and shoppers at a market."],
+    "motorcycle": ["a photo of a motorcycle or motorbike.", "a motorcycle parked on a street."],
+    "mountain": ["a photo of mountains or mountain peaks.", "a scenic view of a mountain range."],
+    "mug": ["a photo of a ceramic mug.", "a drinking mug sitting on a table."],
+    "museum": ["a photo inside a museum gallery or exhibition.", "exhibits displayed in a museum."],
+    "music": ["a photo of musical instruments, vinyl records, or audio gear.", "a music listening setup or performance."],
+    "night": ["an outdoor photograph taken at night in the dark.", "a nighttime scene with a dark sky and city lights."],
+    "ocean": ["a photo of the open ocean.", "deep blue ocean waves meeting the horizon."],
+    "office": ["a photo of an office workspace with desks and chairs.", "an indoor office room."],
+    "park": ["a photo of a public park with trees and grass.", "an outdoor park pathway and greenery."],
+    "pasta": ["a photo of a plate or bowl of pasta.", "spaghetti or noodles with sauce."],
+    "phone": ["a photo of a smartphone.", "a mobile phone on a table or in hand."],
+    "pizza": ["a photo of a pizza with cheese and toppings.", "a slice or whole baked pizza."],
+    "plant": ["a photo of a green potted plant or foliage.", "leaves and stems of a living plant."],
+    "rain": ["a photo of rain falling outdoors.", "rainy weather with raindrops and wet pavement."],
+    "rainbow": ["a photo of a rainbow arching across the sky.", "a colorful rainbow outdoors after rain."],
+    "restaurant": ["a photo inside a restaurant dining room.", "restaurant tables set with plates and glasses."],
+    "river": ["a photo of a flowing river.", "a river winding through a valley or city."],
+    "road": ["a photo of a paved road or highway.", "an outdoor road stretching into the distance."],
+    "salad": ["a photo of a bowl of fresh salad.", "leafy green salad with vegetables."],
+    "sea": ["a photo of the sea and gentle waves.", "a wide view across the sea."],
+    "ship": ["a photo of a large ship or ferry at sea.", "a cruise ship or cargo vessel on water."],
+    "sign": ["a photo of a street sign or shop sign.", "a printed sign with readable text outdoors."],
+    "sky": ["a photo of the open outdoor sky.", "an expansive view of the sky above the horizon."],
+    "snow": ["a photo of white snow covering the ground.", "a snowy outdoor scene in winter."],
+    "sofa": ["a photo of a couch or sofa.", "a living room sofa indoors."],
+    "soup": ["a photo of a bowl of hot soup.", "warm soup served in a bowl with a spoon."],
+    "sports": ["a photo of a sports game, ball, or stadium.", "an athletic sport match or field."],
+    "spring": ["an outdoor spring scene with blossoms and fresh green leaves.", "blooming cherry blossoms in spring."],
+    "station": ["a photo of a train station platform or subway.", "a public transit station interior."],
+    "statue": ["a photo of a stone or bronze statue.", "a sculpture monument outdoors."],
+    "store": ["a photo inside a retail store or shop.", "shelves and merchandise inside a store."],
+    "street": ["a photo of a city street lined with buildings.", "an outdoor street view with sidewalks."],
+    "summer": ["a bright sunny outdoor summer scene.", "warm sunny weather outdoors in summer."],
+    "sunrise": ["a photo of sunrise over the horizon in the morning.", "early morning sunlight in the sky."],
+    "sunset": ["a photo of a sunset with warm orange or pink sky.", "the sun setting on the horizon at dusk."],
+    "table": ["a photo of a wooden table indoors.", "items placed on a coffee table or dining table."],
+    "tea": ["a photo of a cup of tea or teapot.", "hot tea served in a cup or glass."],
+    "train": ["a photo of a passenger train or locomotive.", "a train running on railway tracks."],
+    "tree": ["a photo of a tall tree outdoors.", "trees with green leaves or branches against the sky."],
+    "tv": ["a photo of a television screen.", "a flat screen tv on a media stand."],
+    "water": ["a photo of clear water surface or ripples.", "a body of water outdoors."],
+    "waterfall": ["a photo of a waterfall cascading over rocks.", "falling water in a natural waterfall."],
+    "window": ["a photo looking through a window.", "a glass window with daylight coming in."],
+    "wine": ["a photo of a glass or bottle of wine.", "red or white wine poured in a wine glass."],
+    "winter": ["an outdoor winter scene with snow or frost.", "a cold winter landscape."],
+}
+
+
 def compute_text_embeds(model, tokenizer, labels: list[str]) -> np.ndarray:
-    prompts = [f"this is a photo of {label}." for label in labels]
-    inputs = tokenizer(prompts, padding="max_length", max_length=64, truncation=True, return_tensors="pt")
+    missing = set(labels) - set(LABEL_PROMPTS)
+    if missing:
+        raise ValueError(f"Missing LABEL_PROMPTS entries: {sorted(missing)}")
+    embeds = []
     with torch.no_grad():
-        feats = model.get_text_features(**inputs)
-        if not isinstance(feats, torch.Tensor):
-            feats = feats.pooler_output
-        feats = feats.float()
-        feats = feats / feats.norm(dim=-1, keepdim=True)
-    return feats.cpu().numpy().astype("<f4")
+        for label in labels:
+            prompts = LABEL_PROMPTS[label]
+            inputs = tokenizer(prompts, padding="max_length", max_length=64, truncation=True, return_tensors="pt")
+            feats = model.get_text_features(**inputs)
+            if not isinstance(feats, torch.Tensor):
+                feats = feats.pooler_output
+            feats = feats.float()
+            feats = feats / feats.norm(dim=-1, keepdim=True)
+            avg = feats.mean(dim=0)
+            avg = avg / avg.norm()
+            embeds.append(avg)
+    return torch.stack(embeds, dim=0).cpu().numpy().astype("<f4")
 
 
 def export_model(out_path: pathlib.Path, model, tokenizer, labels: list[str]) -> None:
@@ -191,10 +323,9 @@ def verify_binary(model, tokenizer, image_processor, labels: list[str], model_bi
         out_bytes = proc.stdout
         assert len(out_bytes) <= 8192, f"Output exceeded 8192 bytes: {len(out_bytes)}"
         parsed = json.loads(out_bytes.decode("utf-8"))
-        assert isinstance(parsed, list) and len(parsed) == len(labels)
-        c_map = {item["label"]: float(item["confidence"]) for item in parsed}
-
-        diffs = [abs(float(pt_probs[i]) - c_map[lbl]) for i, lbl in enumerate(labels)]
+        assert isinstance(parsed, list) and 1 <= len(parsed) <= 64
+        pt_map = {lbl: float(pt_probs[i]) for i, lbl in enumerate(labels)}
+        diffs = [abs(pt_map[item["label"]] - float(item["confidence"])) for item in parsed]
         max_diff = max(diffs)
         mean_diff = sum(diffs) / len(diffs)
         max_overall = max(max_overall, max_diff)

@@ -21,7 +21,26 @@ import (
 
 // Tags are suggestions only. Changing vocabulary or preprocessing invalidates
 // the processor version. Keep identity and sensitive traits out of this list.
-var vocabulary = strings.Fields("animal apple architecture beach bicycle bird boat book bridge building bus car cat city cloud coast coffee computer dog flower food forest fruit garden grass lake landscape mountain night ocean park plant rain river road sea sky snow street sunset train tree waterfall water winter")
+const vocabularyVersion = "2"
+
+var vocabulary = []string{
+	"airplane", "airport", "animal", "apple", "architecture", "art", "autumn",
+	"bag", "balcony", "bar", "beach", "bedroom", "bicycle", "bird", "boat",
+	"book", "bottle", "bread", "breakfast", "bridge", "building", "bus",
+	"cafe", "cake", "camera", "camping", "car", "castle", "cat", "chair",
+	"church", "city", "clock", "cloud", "coast", "coffee", "computer",
+	"concert", "desk", "dessert", "dinner", "dog", "drink", "fireworks",
+	"fish", "flower", "fog", "food", "forest", "fruit", "gaming", "garden",
+	"grass", "guitar", "harbor", "headphones", "hiking", "horse", "hotel",
+	"ice cream", "indoor", "kitchen", "lake", "lamp", "landscape", "laptop",
+	"library", "living room", "market", "motorcycle", "mountain", "mug",
+	"museum", "music", "night", "ocean", "office", "park", "pasta", "phone",
+	"pizza", "plant", "rain", "rainbow", "restaurant", "river", "road",
+	"salad", "sea", "ship", "sign", "sky", "snow", "sofa", "soup", "sports",
+	"spring", "station", "statue", "store", "street", "summer", "sunrise",
+	"sunset", "table", "tea", "train", "tree", "tv", "water", "waterfall",
+	"window", "wine", "winter",
+}
 var tagVersion = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 type tagger struct {
@@ -87,7 +106,7 @@ func openTagger(c Config) (*tagger, error) {
 	if err != nil {
 		return nil, err
 	}
-	version := fmt.Sprintf("tags-v1:%s:%s:%s", c.TagsVersion, strings.ToLower(c.TagsProviderSHA256), strings.ToLower(c.TagsSHA256))
+	version := fmt.Sprintf("tags-v2:%s:%s:%s", c.TagsVersion, strings.ToLower(c.TagsProviderSHA256), strings.ToLower(c.TagsSHA256))
 	return &tagger{version, provider, model}, nil
 }
 
