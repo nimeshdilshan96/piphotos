@@ -217,3 +217,47 @@ func TestReadOnlySourceScanningAndPlaces(t *testing.T) {
 		t.Fatalf("original file changed or unreadable: err=%v", err)
 	}
 }
+
+func TestInitialBackfillRunsDuringDaytimeAndCompletes(t *testing.T) {
+	s, root := testIndex(t)
+	ctx := t.Context()
+	s.cfg.InitialBackfill = true
+	s.places = &placeIndex{version: "v1"}
+	if done, err := s.initialBackfillDone(ctx); err != nil || done {
+		t.Fatalf("initialBackfillDone before = %v err=%v, want false", done, err)
+	}
+	p := makePhoto(t, s, root, "bf.jpg", testutil.JPEG(t, testutil.Landscape(40, 24), 1, "2024:06:01 10:00:00"))
+	p.Metadata = library.Metadata{GPSState: "valid", Latitude: 59.91, Longitude: 10.75, TimeSource: "exif"}
+	now := time.Now().Truncate(time.Second)
+	runSnapshot(t, s, []*library.Photo{p}, now, true)
+	runSnapshot(t, s, []*library.Photo{p}, now.Add(time.Second), true)
+
+	// Before finishing queued jobs, backfill must NOT mark itself done.
+	if done, err := s.tryCompleteInitialBackfill(ctx, now); err != nil || done {
+		t.Fatalf("completed early with queued job: done=%v err=%v", done, err)
+	}
+	// Mark backfill active as Service.run does during daytime.
+	s.mu.Lock()
+	s.backfillActive = true
+	s.mu.Unlock()
+	if got := s.Status(ctx).Phase; got != "backfill" && got != "overnight" && got != "maintenance" {
+		t.Fatalf("unexpected phase during active backfill: %q", got)
+	}
+
+	// Claim and finish the job with overnight=true (same flag backfill passes).
+	j, err := s.claim(ctx, now.Add(2*time.Second), true)
+	if err != nil || j == nil {
+		t.Fatalf("claim during backfill = %v %v", j, err)
+	}
+	if err := s.finish(ctx, j, now.Add(3*time.Second), result{status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Once scanned and queue is empty, backfill marks itself done persistently.
+	if done, err := s.tryCompleteInitialBackfill(ctx, now.Add(4*time.Second)); err != nil || !done {
+		t.Fatalf("expected initial backfill completion: done=%v err=%v", done, err)
+	}
+	if done, err := s.initialBackfillDone(ctx); err != nil || !done {
+		t.Fatalf("initialBackfillDone after = %v err=%v, want true", done, err)
+	}
+}

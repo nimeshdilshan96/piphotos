@@ -51,6 +51,8 @@ func (s *Service) Status(ctx context.Context) Status {
 	out.Storage = append([]Volume{}, s.storage...)
 	if out.Phase == "daytime" && now.Before(s.manualUntil) {
 		out.Phase = "manual"
+	} else if out.Phase == "daytime" && s.backfillActive {
+		out.Phase = "backfill"
 	}
 	s.mu.Unlock()
 	if out.PauseReason != "" {
