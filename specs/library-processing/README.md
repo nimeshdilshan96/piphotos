@@ -6,7 +6,7 @@
 
 ## Available today
 
-Uploads appear before background processing finishes. With processing and sharing enabled, the gallery supports [place labels and search](../frontend/03-location-map.md). Milestone 4 adds opt-in object/scene tags (`PIPHOTOS_TAGS=true` with immediate tag search, read-only viewer tag pills, and `PIPHOTOS_TAG_MIN_CONFIDENCE`) powered by the standalone static ARM64 SigLIP 2 INT8 provider in [tools/siglip2-tagger/](../../tools/siglip2-tagger/README.md) (114 non-identity labels, `tags-v2`), plus opt-in read-only duplicate review (`PIPHOTOS_DUPLICATES=true`). People remains planned for Milestone 5.
+Uploads appear before background processing finishes. With processing and sharing enabled, the gallery supports [place labels and search](../frontend/03-location-map.md). Milestone 4 adds opt-in object/scene tags (`PIPHOTOS_TAGS=true` with immediate tag search, read-only viewer tag pills, and `PIPHOTOS_TAG_MIN_CONFIDENCE`) powered by the standalone static ARM64 SigLIP 2 INT8 provider in [tools/siglip2-tagger/](../../tools/siglip2-tagger/README.md) (114 non-identity labels, `tags-v2`), plus opt-in read-only duplicate review (`PIPHOTOS_DUPLICATES=true`). People is opt-in via `PIPHOTOS_PEOPLE=true` (off by default, no built-in login).
 
 ## Target experience for later milestones
 

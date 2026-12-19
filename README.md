@@ -110,7 +110,7 @@ Two additional Milestone 4 features are independently opt-in (both default to `f
 - **Object & scene tags (`PIPHOTOS_TAGS=true`).** Enables tag search and clean read-only tag pills in the photo viewer using the 114-label non-identity vocabulary (`tags-v2` in `internal/processing/tags.go`), filtered by `PIPHOTOS_TAG_MIN_CONFIDENCE` (default `0.35`; calibrated to `0.0008` for the multi-prompt SigLIP 2 INT8 model). Automatic overnight tagging stays in a sandboxed static ARM64 binary configured via the five `PIPHOTOS_TAG_*` variables documented in [tools/siglip2-tagger/README.md](tools/siglip2-tagger/README.md). The core Go server stays 100% ML-free.
 - **Read-only duplicate review (`PIPHOTOS_DUPLICATES=true`).** Adds a **Duplicates** modal in Settings listing confirmed `exact` copies (matching SHA-256 digests) and `similar` candidates. Original files are never modified or deleted.
 
-Precise photo locations stay inside private state. Face processing requires a future authenticated owner interface (Milestone 5).
+Precise photo locations and raw face embedding vectors stay inside private SQLite state. Face processing is opt-in via `PIPHOTOS_PEOPLE=true` (off by default; no built-in login, designed for trusted LAN / Tailscale).
 
 To restore processing state, stop the service, move any existing state directory aside as a recovery copy, and run `sudo -u piphotos /usr/local/bin/piphotos -restore-state /path/to/library-backup.db` (set `PIPHOTOS_STATE` if using a non-default state path). It verifies the snapshot, refuses to overwrite existing state, and writes `library.db` with mode `0600`. Restart against the same source library. Keep original-photo backups separately.
 

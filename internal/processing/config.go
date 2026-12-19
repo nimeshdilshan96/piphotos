@@ -12,20 +12,25 @@ import (
 
 type Config struct {
 	Enabled                                                                                bool
+	People                                                                                 bool
 	State, Cache, Backup, Mount, Places, PlacesSHA256, TagsProvider, TagsModel, TagsSHA256 string
 	TagsProviderSHA256, TagsVersion                                                        string
+	FaceProvider, FaceProviderSHA256, FaceModel, FaceModelSHA256, FaceVersion              string
 	Previews                                                                               bool
 	Zone                                                                                   *time.Location
 	Start, End                                                                             int // minutes since local midnight
 	PlaceRadiusKM                                                                          float64
 	TagMinConfidence                                                                       float64
+	FaceMinQuality                                                                         float64
+	FaceMatchThreshold                                                                     float64
 	MissingGrace                                                                           time.Duration
 }
 
 func ConfigFromEnv(cache string, previews bool) (Config, error) {
 	on := os.Getenv("PIPHOTOS_PROCESSING")
+	peopleOn := os.Getenv("PIPHOTOS_PEOPLE")
 	c := Config{
-		Enabled: on == "true", Cache: cache, Previews: previews, Zone: time.Local,
+		Enabled: on == "true", People: peopleOn == "true", Cache: cache, Previews: previews, Zone: time.Local,
 		State:              env("PIPHOTOS_STATE", "/var/lib/piphotos/state"),
 		Backup:             os.Getenv("PIPHOTOS_STATE_BACKUP"),
 		Mount:              os.Getenv("PIPHOTOS_SOURCE_MOUNT"),
@@ -36,10 +41,18 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 		TagsModel:          os.Getenv("PIPHOTOS_TAG_MODEL"),
 		TagsSHA256:         os.Getenv("PIPHOTOS_TAG_MODEL_SHA256"),
 		TagsVersion:        os.Getenv("PIPHOTOS_TAG_MODEL_VERSION"),
-		PlaceRadiusKM:      25, TagMinConfidence: 0.35, MissingGrace: 30 * 24 * time.Hour,
+		FaceProvider:       os.Getenv("PIPHOTOS_FACE_PROVIDER"),
+		FaceProviderSHA256: os.Getenv("PIPHOTOS_FACE_PROVIDER_SHA256"),
+		FaceModel:          os.Getenv("PIPHOTOS_FACE_MODEL"),
+		FaceModelSHA256:    os.Getenv("PIPHOTOS_FACE_MODEL_SHA256"),
+		FaceVersion:        os.Getenv("PIPHOTOS_FACE_MODEL_VERSION"),
+		PlaceRadiusKM:      25, TagMinConfidence: 0.35, FaceMinQuality: 0.55, FaceMatchThreshold: 0.55, MissingGrace: 30 * 24 * time.Hour,
 	}
 	if on != "" && on != "true" && on != "false" {
 		return c, fmt.Errorf("invalid_processing_switch")
+	}
+	if peopleOn != "" && peopleOn != "true" && peopleOn != "false" {
+		return c, fmt.Errorf("invalid_people_switch")
 	}
 	if !c.Enabled {
 		return c, nil
@@ -82,6 +95,20 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 			return c, fmt.Errorf("invalid_tag_min_confidence")
 		}
 		c.TagMinConfidence = threshold
+	}
+	if v := os.Getenv("PIPHOTOS_FACE_MIN_QUALITY"); v != "" {
+		q, err := strconv.ParseFloat(v, 64)
+		if err != nil || math.IsNaN(q) || math.IsInf(q, 0) || q < 0 || q > 1 {
+			return c, fmt.Errorf("invalid_face_min_quality")
+		}
+		c.FaceMinQuality = q
+	}
+	if v := os.Getenv("PIPHOTOS_FACE_MATCH_THRESHOLD"); v != "" {
+		th, err := strconv.ParseFloat(v, 64)
+		if err != nil || math.IsNaN(th) || math.IsInf(th, 0) || th < 0 || th > 1 {
+			return c, fmt.Errorf("invalid_face_match_threshold")
+		}
+		c.FaceMatchThreshold = th
 	}
 	return c, nil
 }

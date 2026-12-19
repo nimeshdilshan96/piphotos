@@ -32,6 +32,7 @@ type Service struct {
 	previewVersion string
 	places         *placeIndex
 	tagger         *tagger
+	faces          *faceDetector
 	mount          func() bool
 	sourceKey      atomic.Pointer[string]
 	uploads        chan *library.Photo
@@ -82,6 +83,14 @@ func Start(ctx context.Context, cfg Config, lib *library.Library, preview Previe
 		UPDATE jobs SET status='queued',available_at=?,error_code=NULL
 		WHERE type='tags' AND status='blocked' AND version=?`, time.Now().Unix(), s.tagger.version)
 		s.recordError("tags_unblock", err)
+	}
+	s.faces, err = openFaceDetector(cfg)
+	s.recordError("faces_configuration", err)
+	if s.faces != nil {
+		_, err := db.write.ExecContext(ctx, `
+		UPDATE jobs SET status='queued',available_at=?,error_code=NULL
+		WHERE type='faces' AND status='blocked' AND version=?`, time.Now().Unix(), s.faces.version)
+		s.recordError("faces_unblock", err)
 	}
 	var expected string
 	if err := db.read.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='source_identity'").Scan(&expected); err == nil {

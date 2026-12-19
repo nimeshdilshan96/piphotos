@@ -2,7 +2,7 @@
 
 ## Feature boundaries
 
-Offer two independent switches, both off by default. Object and scene tags can run without face processing. People needs an authenticated owner interface before activation. The existing LAN gallery provides no such access control. Until then, keep face processing, naming, face search and management endpoints disabled.
+Offer two independent switches, both off by default. Object and scene tags can run without face processing. PiPhotos is a password-free trusted-LAN / Tailscale gallery, so People is gated by an explicit opt-in switch (`PIPHOTOS_PEOPLE=true`, off by default) rather than built-in login. Keep face processing, naming, face search and management endpoints disabled unless `PIPHOTOS_PEOPLE=true` is set.
 
 Run only locally installed, licensed models with pinned versions and verified checksums. No remote inference, telemetry, runtime model downloads or external identity lookup. Benchmark an optional ARM64 worker separately from the web server. If memory or latency targets fail, leave the feature unavailable and keep normal indexing working. Do not require ML dependencies for the standard Go build.
 
@@ -18,10 +18,10 @@ Run only locally installed, licensed models with pinned versions and verified ch
 ## People
 
 1. Detect faces in oriented images. Store normalized boxes, quality, detector version and source revision. Skip tiny, blurred or obscured faces when recognition would be unreliable.
-2. Generate local embeddings only for eligible faces. Compare within the owner's library and the same model version. Group similar faces as unnamed suggestions. Never assign a real name without owner confirmation.
-3. Let the owner name a group, confirm or reject matches, merge or split groups, exclude a photo and forget a person. Keep rejected associations out of future suggestions. A single photo may belong to multiple people.
-4. Keep face vectors, crops and names in restricted storage. Never include vectors in gallery responses or logs. Require explicit permission before sharing a named collection with other viewers. Do not infer sensitive traits.
-5. On disable, stop queued and running face work and reject late writes. Offer a separate purge for vectors, crops, links and names. Explain backup retention and prevent purged records from reappearing after restore. A model change requires fresh embeddings and review of uncertain associations.
+2. Generate local embeddings only for eligible faces. Compare within the library and the same model version. Group similar faces as unnamed suggestions. Never assign a real name without explicit user confirmation.
+3. Let the user name a group, confirm or reject matches, merge or split groups, exclude a photo and forget a person. Keep rejected associations out of future suggestions. A single photo may belong to multiple people.
+4. Keep face vectors in private SQLite storage. Never include vectors in gallery responses or logs. Do not infer sensitive traits.
+5. On disable, stop queued and running face work and reject late writes. Offer a separate purge for vectors, links and names. Explain backup retention and record purge events. A model change requires fresh embeddings and review of uncertain associations.
 
 ## Acceptance
 

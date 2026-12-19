@@ -147,6 +147,14 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 	if jobs != nil && os.Getenv("PIPHOTOS_DUPLICATES") == "true" {
 		srv.Duplicates = jobs.Duplicates
 	}
+	if jobs != nil && os.Getenv("PIPHOTOS_PEOPLE") == "true" {
+		srv.People = jobs.People
+		srv.Person = jobs.Person
+		srv.UpdatePerson = jobs.UpdatePerson
+		srv.UpdateFace = jobs.UpdateFace
+		srv.FaceCrop = jobs.FaceCrop
+		srv.PurgePeople = jobs.PurgePeople
+	}
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           api.Logging(srv.Handler()),

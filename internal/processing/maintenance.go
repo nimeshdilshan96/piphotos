@@ -61,7 +61,8 @@ func (s *Service) maintain(ctx context.Context, w window) error {
 		// Any manual record keeps the corresponding photo identity.
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM photos WHERE missing_at<?
-			AND NOT EXISTS(SELECT 1 FROM annotations a WHERE photo=photos.id AND (origin<>'suggestion' OR decision IS NOT NULL))`,
+			AND NOT EXISTS(SELECT 1 FROM annotations a WHERE photo=photos.id AND (origin<>'suggestion' OR decision IS NOT NULL))
+			AND NOT EXISTS(SELECT 1 FROM faces f LEFT JOIN people pe ON pe.id=f.person WHERE f.photo=photos.id AND (f.status='confirmed' OR (pe.name IS NOT NULL AND pe.name<>'')))`,
 			now.Add(-s.cfg.MissingGrace).Unix()); err != nil {
 			return err
 		}

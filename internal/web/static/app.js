@@ -79,6 +79,8 @@
   const placeNames=new Map()
   let tagsData={state:'disabled',tags:[]},tagsAlbum,tagsRequest=0,tagsChecked=0
   const photoTags=new Map()
+  let peopleData={state:'disabled',people:[]},peopleAlbum,peopleRequest=0,peopleChecked=0
+  const personNames=new Map()
   let dupState='unknown',dupData={state:'disabled',groups:[]},dupAlbum,dupRequest=0
   function refreshAtlas(changed) {
     if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
@@ -136,6 +138,43 @@
     load()
   }
 
+  function refreshPeople(changed) {
+    if(!changed&&Date.now()-peopleChecked<REFRESH_MS-1000)return
+    peopleChecked=Date.now()
+    const album=state.album,request=++peopleRequest
+    if(peopleAlbum!==album){
+      peopleAlbum=album
+      personNames.clear()
+    }
+    async function load(){
+      let data
+      try { data=await getJSON('/api/people?album='+encodeURIComponent(album)) }
+      catch { data={state:'unavailable',people:[]} }
+      if(request!==peopleRequest||album!==state.album)return
+      const navLink=$('people-nav')
+      if(data.state==='ready'){
+        navLink.removeAttribute('aria-disabled')
+        if(!searchHints.includes('people'))searchHints.push('people')
+      }else{
+        navLink.setAttribute('aria-disabled','true')
+      }
+      const same=JSON.stringify(data)===JSON.stringify(peopleData)
+      peopleData=data
+      if(same)return
+      personNames.clear()
+      for(const pe of data.people||[]){
+        if(!pe.name)continue
+        for(const id of pe.photos||[]){
+          let set=personNames.get(id)
+          if(!set){set=new Set();personNames.set(id,set)}
+          set.add(pe.name)
+        }
+      }
+      if(search.value.trim())renderGallery()
+    }
+    load()
+  }
+
   async function refreshDuplicates(force) {
     if(dupState==='disabled')return
     const album=state.album
@@ -178,6 +217,7 @@
         });
       refreshAtlas(!samePhotos);
       refreshTags(!samePhotos);
+      refreshPeople(!samePhotos);
       if (!samePhotos || dupState === 'unknown') refreshDuplicates(!samePhotos);
       if (samePhotos) {
         // Keep the grid mounted during polling. Filtered results share these objects.
@@ -519,7 +559,7 @@ follow()
   window.addEventListener('resize',track)
   function renderGallery(){
     const query=search.value.trim().toLowerCase()
-    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])]].join(' ').toLowerCase().includes(query))
+    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])],...[...(personNames.get(p.id)||[])]].join(' ').toLowerCase().includes(query))
     if($('order').selectedIndex)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
     $('collection').textContent=state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
@@ -886,6 +926,225 @@ follow()
       if (!dialog.open) dialog.showModal();
     });
     closeBtn.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+  })();
+
+  // ---------- People (opt-in via PIPHOTOS_PEOPLE=true) ----------
+
+  (() => {
+    const dialog = $('people-dialog');
+    const navLink = $('people-nav');
+    const listBox = $('people-list');
+    const detailBox = $('people-detail');
+    const closeBtn = $('people-close');
+    const purgeBtn = $('people-purge');
+    let activePersonId = 0;
+
+    async function postJSON(url, body) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      if (!res.ok) throw new Error('Request failed');
+      return res.json();
+    }
+
+    async function reloadAll(showDetailId) {
+      peopleChecked = 0;
+      const data = await getJSON('/api/people?album=' + encodeURIComponent(state.album));
+      peopleData = data || { state: 'unavailable', people: [] };
+      personNames.clear();
+      for (const pe of peopleData.people || []) {
+        if (!pe.name) continue;
+        for (const id of pe.photos || []) {
+          let set = personNames.get(id);
+          if (!set) { set = new Set(); personNames.set(id, set); }
+          set.add(pe.name);
+        }
+      }
+      renderGallery();
+      if (showDetailId) await openDetail(showDetailId);
+      else renderList();
+    }
+
+    function renderList() {
+      activePersonId = 0;
+      detailBox.hidden = true;
+      detailBox.replaceChildren();
+      listBox.hidden = false;
+      const people = peopleData.people || [];
+      if (!people.length) {
+        listBox.replaceChildren(el('p', 'dup-empty', 'No people detected yet in this view.'));
+        return;
+      }
+      const grid = el('div', 'people-grid');
+      for (const pe of people) {
+        const card = el('button', 'person-card');
+        card.type = 'button';
+        const im = el('img');
+        im.alt = '';
+        im.loading = 'lazy';
+        im.src = '/api/faces/' + encodeURIComponent(pe.coverFace) + '/crop';
+        card.append(
+          im,
+          el('span', 'person-name', pe.name || 'Unnamed'),
+          el('span', 'person-count', pe.count + (pe.count === 1 ? ' photo' : ' photos')),
+        );
+        card.addEventListener('click', () => openDetail(pe.id));
+        grid.append(card);
+      }
+      listBox.replaceChildren(grid);
+    }
+
+    async function openDetail(personId) {
+      activePersonId = personId;
+      let detail;
+      try {
+        detail = await getJSON('/api/people/' + encodeURIComponent(personId) + '?album=' + encodeURIComponent(state.album));
+      } catch {
+        renderList();
+        return;
+      }
+      listBox.hidden = true;
+      detailBox.hidden = false;
+
+      const topBar = el('div', 'people-bar');
+      const backBtn = el('button', null, '← All people');
+      backBtn.type = 'button';
+      backBtn.addEventListener('click', renderList);
+      topBar.append(backBtn);
+
+      if (detail.name) {
+        const filterBtn = el('button', null, 'Show in Photos');
+        filterBtn.type = 'button';
+        filterBtn.addEventListener('click', () => {
+          search.value = detail.name;
+          dialog.close();
+          renderGallery();
+          window.scrollTo(0, 0);
+        });
+        topBar.append(filterBtn);
+      }
+
+      const renameForm = el('form', 'people-bar');
+      const nameInput = el('input');
+      nameInput.type = 'text';
+      nameInput.maxLength = 64;
+      nameInput.placeholder = 'Name this person';
+      nameInput.value = detail.name || '';
+      nameInput.setAttribute('aria-label', 'Person name');
+      const saveBtn = el('button', null, 'Save name');
+      saveBtn.type = 'submit';
+      renameForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await postJSON('/api/people/' + encodeURIComponent(personId), { action: 'rename', name: nameInput.value.trim() });
+        await reloadAll(personId);
+      });
+      renameForm.append(nameInput, saveBtn);
+
+      const actionBar = el('div', 'people-bar');
+      const others = (peopleData.people || []).filter((p) => p.id !== personId);
+      if (others.length) {
+        const sel = el('select');
+        sel.setAttribute('aria-label', 'Merge into person');
+        for (const o of others) {
+          const opt = el('option', null, (o.name || 'Unnamed') + ' (' + o.count + ')');
+          opt.value = String(o.id);
+          sel.append(opt);
+        }
+        const mergeBtn = el('button', null, 'Merge into');
+        mergeBtn.type = 'button';
+        mergeBtn.addEventListener('click', async () => {
+          const targetId = Number(sel.value);
+          if (!targetId) return;
+          await postJSON('/api/people/' + encodeURIComponent(personId), { action: 'merge', targetId });
+          await reloadAll(targetId);
+        });
+        actionBar.append(sel, mergeBtn);
+      }
+      const forgetBtn = el('button', 'people-danger', 'Forget person');
+      forgetBtn.type = 'button';
+      forgetBtn.addEventListener('click', async () => {
+        await postJSON('/api/people/' + encodeURIComponent(personId), { action: 'forget' });
+        await reloadAll(0);
+      });
+      actionBar.append(forgetBtn);
+
+      const grid = el('div', 'people-faces');
+      const byId = new Map(state.source.map((p) => [p.id, p]));
+      for (const face of detail.faces || []) {
+        const card = el('div', 'face-card');
+        const im = el('img');
+        im.alt = '';
+        im.loading = 'lazy';
+        im.src = '/api/faces/' + encodeURIComponent(face.id) + '/crop';
+        im.addEventListener('click', () => {
+          const p = byId.get(face.photo);
+          if (!p) return;
+          dialog.close();
+          let idx = state.photos.findIndex((item) => item.id === face.photo);
+          if (idx < 0) {
+            placeReturn = null;
+            search.value = '';
+            renderGallery();
+            idx = state.photos.findIndex((item) => item.id === face.photo);
+          }
+          if (idx >= 0) viewer.open(idx, state.tiles.get(face.photo));
+        });
+        const actions = el('div', 'face-actions');
+        if (face.status !== 'confirmed') {
+          const cBtn = el('button', null, '✓');
+          cBtn.type = 'button';
+          cBtn.setAttribute('aria-label', 'Confirm face');
+          cBtn.addEventListener('click', async () => {
+            await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'confirm' });
+            await reloadAll(personId);
+          });
+          actions.append(cBtn);
+        }
+        const rBtn = el('button', null, 'Reject');
+        rBtn.type = 'button';
+        rBtn.addEventListener('click', async () => {
+          await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'reject' });
+          await reloadAll(personId);
+        });
+        const sBtn = el('button', null, 'Split');
+        sBtn.type = 'button';
+        sBtn.addEventListener('click', async () => {
+          await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'split' });
+          await reloadAll(personId);
+        });
+        const eBtn = el('button', null, 'Exclude');
+        eBtn.type = 'button';
+        eBtn.addEventListener('click', async () => {
+          await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'exclude' });
+          await reloadAll(personId);
+        });
+        actions.append(rBtn, sBtn, eBtn);
+        card.append(im, actions);
+        grid.append(card);
+      }
+
+      detailBox.replaceChildren(topBar, renameForm, actionBar, grid);
+    }
+
+    navLink.addEventListener('click', async (e) => {
+      e.preventDefault();
+      if (navLink.getAttribute('aria-disabled') === 'true') return;
+      nav.classList.remove('open');
+      try {
+        await reloadAll(0);
+        if (!dialog.open) dialog.showModal();
+      } catch { /* ignore when unavailable */ }
+    });
+    closeBtn.addEventListener('click', () => dialog.close());
+    purgeBtn.addEventListener('click', async () => {
+      await postJSON('/api/people/purge', {});
+      await reloadAll(0);
+    });
     dialog.addEventListener('click', (e) => {
       if (e.target === dialog) dialog.close();
     });
