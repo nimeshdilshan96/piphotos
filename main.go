@@ -77,7 +77,7 @@ func main() {
 	}
 	if *reclusterPeople {
 		stateDir := envOr("PIPHOTOS_STATE", "/var/lib/piphotos/state")
-		threshold := 0.45
+		threshold := 0.40
 		if v := os.Getenv("PIPHOTOS_FACE_MATCH_THRESHOLD"); v != "" {
 			parsed, err := strconv.ParseFloat(v, 64)
 			if err != nil {
@@ -85,11 +85,19 @@ func main() {
 			}
 			threshold = parsed
 		}
-		clusters, merges, err := processing.ReclusterPeople(context.Background(), stateDir, *photosDir, *cacheDir, "", threshold)
+		minQuality := 0.80
+		if v := os.Getenv("PIPHOTOS_FACE_MIN_QUALITY"); v != "" {
+			parsed, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				log.Fatalf("PIPHOTOS_FACE_MIN_QUALITY: %v", err)
+			}
+			minQuality = parsed
+		}
+		clusters, merges, err := processing.ReclusterPeople(context.Background(), stateDir, *photosDir, *cacheDir, "", threshold, minQuality, 0.06)
 		if err != nil {
 			log.Fatalf("recluster people: %v", err)
 		}
-		log.Printf("processing: reclustered people clusters=%d merges=%d threshold=%.3f", clusters, merges, threshold)
+		log.Printf("processing: reclustered people clusters=%d merges=%d threshold=%.3f minQuality=%.2f", clusters, merges, threshold, minQuality)
 		return
 	}
 

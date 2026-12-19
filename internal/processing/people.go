@@ -697,16 +697,17 @@ func consolidatePeopleTx(ctx context.Context, tx *sql.Tx, modelVersion string, t
 	}
 	rrows.Close()
 
-	hasSharedPhoto := func(a, b *personCluster) bool {
+	sharedPhotoCount := func(a, b *personCluster) int {
 		if len(a.photos) > len(b.photos) {
 			a, b = b, a
 		}
+		n := 0
 		for pid := range a.photos {
 			if b.photos[pid] {
-				return true
+				n++
 			}
 		}
-		return false
+		return n
 	}
 
 	pickOrder := func(a, b *personCluster) (dst, src *personCluster) {
@@ -754,11 +755,19 @@ func consolidatePeopleTx(ctx context.Context, tx *sql.Tx, modelVersion string, t
 				if a.rejectedPeople[b.id] || b.rejectedPeople[a.id] {
 					continue
 				}
-				if hasSharedPhoto(a, b) {
-					continue
+				overlap := sharedPhotoCount(a, b)
+				minCount := a.count
+				if b.count < minCount {
+					minCount = b.count
+				}
+				maxOverlap := minCount / 50
+				if maxOverlap < 1 {
+					maxOverlap = 1
 				}
 				sim := cosineSimilarity(a.centroid, b.centroid)
-				if sim >= mergeThreshold && (!found || sim > bestSim) {
+				eligible := (overlap == 0 && sim >= mergeThreshold) ||
+					(minCount >= 10 && overlap <= maxOverlap && sim >= 0.65)
+				if eligible && sim >= mergeThreshold && (!found || sim > bestSim) {
 					bestSim = sim
 					bestDst = dst
 					bestSrc = src
@@ -788,8 +797,8 @@ func consolidatePeopleTx(ctx context.Context, tx *sql.Tx, modelVersion string, t
 // ReclusterPeople reassigns unnamed suggested faces using centroid matching
 // (highest-quality faces first) and consolidates split unnamed clusters while
 // preserving named people, confirmed faces, excluded faces, and rejections.
-func ReclusterPeople(ctx context.Context, stateDir, rootDir, cacheDir, modelVersion string, threshold float64) (int, int, error) {
-	if threshold < 0 || threshold > 1 {
+func ReclusterPeople(ctx context.Context, stateDir, rootDir, cacheDir, modelVersion string, threshold, minQuality, minSize float64) (int, int, error) {
+	if threshold < 0 || threshold > 1 || minQuality < 0 || minQuality > 1 || minSize < 0 || minSize > 1 {
 		return 0, 0, ErrInvalidPersonInput
 	}
 	st, err := openStore(ctx, stateDir, rootDir, cacheDir, "")
@@ -815,6 +824,16 @@ func ReclusterPeople(ctx context.Context, stateDir, rootDir, cacheDir, modelVers
 			if err != nil {
 				return err
 			}
+		}
+
+		// Prune unlocked suggested faces below minimum quality or box size.
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM faces
+			WHERE model=? AND status='suggested'
+			  AND (person IS NULL OR person IN (SELECT id FROM people WHERE name IS NULL OR trim(name)=''))
+			  AND (quality < ? OR w < ? OR h < ?)`,
+			mv, minQuality, minSize, minSize); err != nil {
+			return err
 		}
 
 		clusters := make(map[int64]*personCluster)

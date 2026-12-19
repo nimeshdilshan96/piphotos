@@ -109,6 +109,8 @@ func (f *faceDetector) detect(ctx context.Context, previewPath string) ([]detect
 	return decodeFaces(out.buf.Bytes(), f.minQuality)
 }
 
+const minFaceBoxSize = 0.06
+
 func decodeFaces(raw []byte, minQuality float64) ([]detectedFace, error) {
 	if len(raw) > 65536 {
 		return nil, errFaceData
@@ -158,7 +160,7 @@ func decodeFaces(raw []byte, minQuality float64) ([]detectedFace, error) {
 			vec[i] *= inv
 		}
 		// Skip tiny or low-quality detections cleanly without failing the photo.
-		if w < 0.03 || h < 0.03 || q < minQuality {
+		if w < minFaceBoxSize || h < minFaceBoxSize || q < minQuality {
 			continue
 		}
 		faces = append(faces, detectedFace{x: x, y: y, w: w, h: h, quality: q, embedding: vec})

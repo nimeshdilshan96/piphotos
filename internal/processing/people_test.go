@@ -358,7 +358,9 @@ func TestCentroidClusteringConsolidationAndRecluster(t *testing.T) {
 	cacheDir := s.cfg.Cache
 	addPhoto(8, "c8.jpg")
 	addPhoto(9, "c9.jpg")
-	// Add a confirmed face, an excluded face, and a rejection on m2.
+	addPhoto(10, "c10.jpg")
+	addPhoto(11, "c11.jpg")
+	// Add a confirmed face, an excluded face, a rejection, and low-q/tiny faces on m2.
 	var rejFaceID int64
 	if err := transaction(t.Context(), s.db.write, func(tx *sql.Tx) error {
 		// Face on photo 8 near Alice (angle 2.01) but explicitly rejected from Alice.
@@ -378,6 +380,18 @@ func TestCentroidClusteringConsolidationAndRecluster(t *testing.T) {
 			encodeEmbedding(f9.embedding)); err != nil {
 			return err
 		}
+		// Unlocked low-quality face on photo 10 -> MUST be pruned.
+		f10 := toFace(0.1, 0.30, 0.0)
+		if _, err := tx.Exec(`INSERT INTO faces(photo,revision,model,x,y,w,h,quality,embedding,person,status) VALUES(10,1,'m2',0.1,0.1,0.2,0.2,0.30,?,?, 'suggested')`,
+			encodeEmbedding(f10.embedding), pU1); err != nil {
+			return err
+		}
+		// Unlocked tiny face on photo 11 -> MUST be pruned.
+		f11 := toFace(0.1, 0.90, 0.0)
+		if _, err := tx.Exec(`INSERT INTO faces(photo,revision,model,x,y,w,h,quality,embedding,person,status) VALUES(11,1,'m2',0.1,0.1,0.04,0.04,0.90,?,?, 'suggested')`,
+			encodeEmbedding(f11.embedding), pU1); err != nil {
+			return err
+		}
 		// Mark photo 6's face confirmed.
 		if _, err := tx.Exec(`UPDATE faces SET status='confirmed' WHERE photo=6`); err != nil {
 			return err
@@ -389,7 +403,7 @@ func TestCentroidClusteringConsolidationAndRecluster(t *testing.T) {
 	// Close service DB handles before ReclusterPeople opens store.
 	s.db.read.Close()
 	s.db.write.Close()
-	clusters, _, err := ReclusterPeople(t.Context(), stateDir, root, cacheDir, "m2", 0.75)
+	clusters, _, err := ReclusterPeople(t.Context(), stateDir, root, cacheDir, "m2", 0.75, 0.55, 0.06)
 	if err != nil {
 		t.Fatalf("ReclusterPeople failed: %v", err)
 	}
@@ -403,6 +417,10 @@ func TestCentroidClusteringConsolidationAndRecluster(t *testing.T) {
 	}
 	defer st.read.Close()
 	defer st.write.Close()
+	var pruned int
+	if err := st.read.QueryRow(`SELECT count(*) FROM faces WHERE photo IN (10,11)`).Scan(&pruned); err != nil || pruned != 0 {
+		t.Fatalf("low-quality/tiny unlocked faces should be pruned, got %d err=%v", pruned, err)
+	}
 	var rejPerson int64
 	if err := st.read.QueryRow(`SELECT person FROM faces WHERE id=?`, rejFaceID).Scan(&rejPerson); err != nil || rejPerson == pNamed1 {
 		t.Fatalf("rejected face must not be assigned back to Alice (%d), got %d err=%v", pNamed1, rejPerson, err)
