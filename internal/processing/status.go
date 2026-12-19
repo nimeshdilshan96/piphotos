@@ -83,12 +83,15 @@ func (s *Service) readStatus(ctx context.Context, now time.Time, out *Status) er
 	out.LastSuccessfulScan = dbTime(last)
 	// Restrict progress to configured processor versions and active
 	// source revisions. Superseded jobs remain available for diagnosis.
-	placesVersion, tagVersion, previewVersion := "no-dataset", "no-model", ""
+	placesVersion, tagVersion, faceVersion, previewVersion := "no-dataset", "no-model", "no-model", ""
 	if s.places != nil {
 		placesVersion = s.places.version
 	}
 	if s.tagger != nil {
 		tagVersion = s.tagger.version
+	}
+	if s.faces != nil {
+		faceVersion = s.faces.version
 	}
 	if s.cfg.Previews {
 		previewVersion = s.previewVersion
@@ -96,8 +99,8 @@ func (s *Service) readStatus(ctx context.Context, now time.Time, out *Status) er
 	filter := `
 		FROM jobs j JOIN photos p ON p.id=j.photo AND p.revision=j.revision AND p.missing_at IS NULL
 		WHERE ((j.type='places' AND j.version=?) OR (j.type='tags' AND j.version=?) OR
-		       (j.type='preview' AND j.version=?) OR j.type='duplicates')`
-	args := []any{placesVersion, tagVersion, previewVersion}
+		       (j.type='faces' AND j.version=?) OR (j.type='preview' AND j.version=?) OR j.type='duplicates')`
+	args := []any{placesVersion, tagVersion, faceVersion, previewVersion}
 	query := fmt.Sprintf("SELECT j.type,j.status,count(*),min(j.enqueued_at) %s GROUP BY j.type,j.status ORDER BY j.type,j.status", filter)
 	rows, err := s.db.read.QueryContext(ctx, query, args...)
 	if err != nil {

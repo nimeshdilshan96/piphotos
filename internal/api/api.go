@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/draw"
+	"image/jpeg"
 	"io"
 	"io/fs"
 	"log"
@@ -12,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -40,6 +44,12 @@ type Server struct {
 	PhotoTags        func(context.Context, *library.Photo) ([]processing.PhotoTag, error)
 	UpdatePhotoTag   func(context.Context, *library.Photo, processing.TagAction) ([]processing.PhotoTag, error)
 	Duplicates       func(context.Context, []*library.Photo) (processing.DuplicatesData, error)
+	People           func(context.Context, []*library.Photo) (processing.PeopleData, error)
+	Person           func(context.Context, int64, []*library.Photo) (processing.PersonDetail, error)
+	UpdatePerson     func(context.Context, int64, processing.PersonAction) error
+	UpdateFace       func(context.Context, int64, processing.FaceAction) error
+	FaceCrop         func(context.Context, int64) (processing.FaceCropBox, error)
+	PurgePeople      func(context.Context) error
 	// Web is the embedded front end, served at /.
 	Web fs.FS
 	// Now is replaceable in tests; it decides the Uploads/YYYY/MM folder.
@@ -63,6 +73,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/map", s.locationMap)
 	mux.HandleFunc("GET /api/tags", s.tags)
 	mux.HandleFunc("GET /api/duplicates", s.duplicates)
+	mux.HandleFunc("GET /api/people", s.people)
+	mux.HandleFunc("POST /api/people/purge", s.purgePeople)
+	mux.HandleFunc("GET /api/people/{id}", s.personDetail)
+	mux.HandleFunc("POST /api/people/{id}", s.updatePerson)
+	mux.HandleFunc("POST /api/faces/{id}", s.updateFace)
+	mux.HandleFunc("GET /api/faces/{id}/crop", s.faceCrop)
 	mux.HandleFunc("GET /api/albums", s.albums)
 	mux.HandleFunc("GET /api/albums/{album}", s.album)
 	mux.HandleFunc("GET /api/photos/{id}/tags", s.photoTags)
@@ -470,4 +486,206 @@ func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) people(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.People == nil {
+		writeJSON(w, http.StatusOK, processing.PeopleData{State: "disabled", People: []processing.PersonSummary{}})
+		return
+	}
+	list, ok := s.albumList(w, r.URL.Query().Get("album"))
+	if !ok {
+		return
+	}
+	data, err := s.People(r.Context(), list)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "people unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) personDetail(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.Person == nil {
+		writeError(w, http.StatusNotFound, "people disabled")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	list, ok := s.albumList(w, r.URL.Query().Get("album"))
+	if !ok {
+		return
+	}
+	detail, err := s.Person(r.Context(), id, list)
+	switch {
+	case errors.Is(err, processing.ErrPersonNotFound):
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "people unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) updatePerson(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.UpdatePerson == nil {
+		writeError(w, http.StatusNotFound, "people disabled")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid person id")
+		return
+	}
+	var req processing.PersonAction
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid person request")
+		return
+	}
+	err = s.UpdatePerson(r.Context(), id, req)
+	switch {
+	case errors.Is(err, processing.ErrInvalidPersonInput):
+		writeError(w, http.StatusBadRequest, "invalid person action")
+		return
+	case errors.Is(err, processing.ErrPersonNotFound):
+		writeError(w, http.StatusNotFound, "person not found")
+		return
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "people unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) updateFace(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.UpdateFace == nil {
+		writeError(w, http.StatusNotFound, "people disabled")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid face id")
+		return
+	}
+	var req processing.FaceAction
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid face request")
+		return
+	}
+	err = s.UpdateFace(r.Context(), id, req)
+	switch {
+	case errors.Is(err, processing.ErrInvalidPersonInput):
+		writeError(w, http.StatusBadRequest, "invalid face action")
+		return
+	case errors.Is(err, processing.ErrFaceNotFound):
+		writeError(w, http.StatusNotFound, "face not found")
+		return
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "people unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) purgePeople(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.PurgePeople == nil {
+		writeError(w, http.StatusNotFound, "people disabled")
+		return
+	}
+	if err := s.PurgePeople(r.Context()); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "purge failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) faceCrop(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.FaceCrop == nil {
+		writeError(w, http.StatusNotFound, "people disabled")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid face id")
+		return
+	}
+	box, err := s.FaceCrop(r.Context(), id)
+	if errors.Is(err, processing.ErrFaceNotFound) {
+		writeError(w, http.StatusNotFound, "face not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "crop unavailable")
+		return
+	}
+	p, err := s.Lib.Get(library.EncodeID(box.PhotoPath))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "photo not found")
+		return
+	}
+	srcPath, ready, _ := s.Thumbs.Lookup(p, thumbs.Small)
+	if !ready {
+		s.Thumbs.Request(p, thumbs.Small)
+		writeError(w, http.StatusServiceUnavailable, "preview pending")
+		return
+	}
+	f, err := os.Open(srcPath)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "crop unavailable")
+		return
+	}
+	defer f.Close()
+	src, err := jpeg.Decode(f)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "crop unavailable")
+		return
+	}
+	b := src.Bounds()
+	sw, sh := float64(b.Dx()), float64(b.Dy())
+	cx := (box.X + box.W/2) * sw
+	cy := (box.Y + box.H/2) * sh
+	side := max(box.W*sw, box.H*sh) * 1.25
+	if side < 16 {
+		side = 16
+	}
+	x0 := int(cx - side/2)
+	y0 := int(cy - side/2)
+	sInt := int(side)
+	if x0 < 0 {
+		x0 = 0
+	}
+	if y0 < 0 {
+		y0 = 0
+	}
+	if x0+sInt > int(sw) {
+		sInt = int(sw) - x0
+	}
+	if y0+sInt > int(sh) {
+		if int(sh)-y0 < sInt {
+			sInt = int(sh) - y0
+		}
+	}
+	if sInt < 1 {
+		sInt = 1
+	}
+	rect := image.Rect(0, 0, sInt, sInt)
+	dst := image.NewRGBA(rect)
+	draw.Draw(dst, rect, src, image.Pt(b.Min.X+x0, b.Min.Y+y0), draw.Src)
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = jpeg.Encode(w, dst, &jpeg.Options{Quality: 85})
 }

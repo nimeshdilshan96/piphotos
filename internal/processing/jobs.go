@@ -91,6 +91,8 @@ func (s *Service) execute(ctx context.Context, j *work) result {
 		}}
 	case "duplicates":
 		return s.duplicate(ctx, j)
+	case "faces":
+		return s.runFacesJob(ctx, j)
 	default:
 		return result{status: "failed", code: "unknown_job"}
 	}

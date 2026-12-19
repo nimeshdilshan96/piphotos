@@ -21,7 +21,7 @@
 </svg>
 
 <div id="app">
-  <header><nav><a href="#products">Photos</a><a aria-disabled="true">Favorites</a><a href="#atlas">Maps</a><a aria-disabled="true">Videos</a><a aria-disabled="true">People</a><button id="settings" popovertarget="preferences">Settings</button></nav><aside><button aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></aside></header>
+  <header><nav><a href="#products">Photos</a><a aria-disabled="true">Favorites</a><a href="#atlas">Maps</a><a aria-disabled="true">Videos</a><a id="people-nav" href="#people" aria-disabled="true">People</a><button id="settings" popovertarget="preferences">Settings</button></nav><aside><button aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></aside></header>
 <div id="library" popover><div id="albums"></div></div><div id="preferences" popover><div class="library-tools"><button popovertarget="library">Albums</button><label class="upload-btn">
         <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
         <span class="upload-text">Upload</span>
@@ -62,6 +62,18 @@
   </div>
   <p class="dup-note">Read-only review. Original files are never removed.</p>
   <div id="dup-list"></div>
+</dialog>
+<dialog id="people-dialog" aria-labelledby="people-title">
+  <div class="dup-head">
+    <h2 id="people-title">People</h2>
+    <button id="people-close" type="button">Close</button>
+  </div>
+  <div id="people-list"></div>
+  <div id="people-detail" hidden></div>
+  <div class="people-footer">
+    <small>Face vectors stay private in local SQLite. Purging removes stored faces, links, and names (existing state backups retain earlier copies until overwritten).</small>
+    <button id="people-purge" type="button" class="people-danger">Purge face data</button>
+  </div>
 </dialog>
 </div>
 

@@ -748,3 +748,72 @@ func TestTagsAndDuplicatesEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/duplicates unknown album = %d, want 404", rec.Code)
 	}
 }
+
+func TestPeopleDisabledByDefaultAndEnabledEndpoints(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+
+	if rec := e.get("/api/people"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"disabled"`) {
+		t.Fatalf("people disabled = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, path := range []string{"/api/people/1", "/api/faces/1/crop"} {
+		if rec := e.get(path); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s disabled = %d, want 404", path, rec.Code)
+		}
+	}
+	for _, path := range []string{"/api/people/1", "/api/faces/1", "/api/people/purge"} {
+		if rec := e.do(httptest.NewRequest("POST", path, strings.NewReader(`{}`))); rec.Code != http.StatusNotFound {
+			t.Fatalf("POST %s disabled = %d, want 404", path, rec.Code)
+		}
+	}
+
+	// Enable callbacks.
+	e.srv.People = func(_ context.Context, photos []*library.Photo) (processing.PeopleData, error) {
+		return processing.PeopleData{
+			State:  "ready",
+			People: []processing.PersonSummary{{ID: 1, Name: "Alice", Count: 1, CoverFace: 1, Photos: []string{photos[0].ID}}},
+		}, nil
+	}
+	e.srv.Person = func(_ context.Context, id int64, photos []*library.Photo) (processing.PersonDetail, error) {
+		if id == 99 {
+			return processing.PersonDetail{}, processing.ErrPersonNotFound
+		}
+		return processing.PersonDetail{ID: id, Name: "Alice", Faces: []processing.FaceItem{{ID: 1, Photo: photos[0].ID, Status: "confirmed", Quality: 0.9}}}, nil
+	}
+	e.srv.UpdatePerson = func(_ context.Context, id int64, req processing.PersonAction) error {
+		if req.Action == "bad" {
+			return processing.ErrInvalidPersonInput
+		}
+		return nil
+	}
+	e.srv.UpdateFace = func(_ context.Context, id int64, req processing.FaceAction) error {
+		if id == 99 {
+			return processing.ErrFaceNotFound
+		}
+		return nil
+	}
+	e.srv.PurgePeople = func(_ context.Context) error { return nil }
+
+	if rec := e.get("/api/people"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"Alice"`) {
+		t.Fatalf("GET /api/people = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.get("/api/people/1"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"confirmed"`) {
+		t.Fatalf("GET /api/people/1 = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.get("/api/people/99"); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET missing person = %d, want 404", rec.Code)
+	}
+	if rec := e.do(httptest.NewRequest("POST", "/api/people/1", strings.NewReader(`{"action":"rename","name":"Bob"}`))); rec.Code != 200 {
+		t.Fatalf("POST rename = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(httptest.NewRequest("POST", "/api/people/1", strings.NewReader(`{"action":"bad"}`))); rec.Code != 400 {
+		t.Fatalf("POST bad = %d, want 400", rec.Code)
+	}
+	if rec := e.do(httptest.NewRequest("POST", "/api/faces/99", strings.NewReader(`{"action":"confirm"}`))); rec.Code != 404 {
+		t.Fatalf("POST missing face = %d, want 404", rec.Code)
+	}
+	if rec := e.do(httptest.NewRequest("POST", "/api/people/purge", strings.NewReader(`{}`))); rec.Code != 200 {
+		t.Fatalf("POST purge = %d %s", rec.Code, rec.Body.String())
+	}
+}

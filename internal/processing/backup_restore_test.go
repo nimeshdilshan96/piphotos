@@ -221,7 +221,7 @@ func TestRestoreStateRoundTripAndGuards(t *testing.T) {
 
 	// Refuse wrong user_version.
 	wrongVerFile := filepath.Join(t.TempDir(), "wrong-version.db")
-	createSQLiteFixture(t, wrongVerFile, "CREATE TABLE t(x INT); PRAGMA user_version=2;")
+	createSQLiteFixture(t, wrongVerFile, "CREATE TABLE t(x INT); PRAGMA user_version=99;")
 	if err := RestoreState(ctx, wrongVerFile, filepath.Join(t.TempDir(), "s1"), root, s.cfg.Cache); err == nil || err.Error() != "unknown_database_version" {
 		t.Fatalf("expected unknown_database_version, got %v", err)
 	}

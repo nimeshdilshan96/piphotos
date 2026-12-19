@@ -119,6 +119,44 @@ CREATE TABLE runs (
 PRAGMA user_version=1;
 ` + graphViews
 
+const schemaV2 = `
+CREATE TABLE people (
+ id INTEGER PRIMARY KEY,
+ name TEXT,
+ cover_face INTEGER,
+ created_at INTEGER NOT NULL
+);
+CREATE TABLE faces (
+ id INTEGER PRIMARY KEY,
+ photo INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL,
+ model TEXT NOT NULL,
+ x REAL NOT NULL,
+ y REAL NOT NULL,
+ w REAL NOT NULL,
+ h REAL NOT NULL,
+ quality REAL NOT NULL,
+ embedding BLOB,
+ person INTEGER REFERENCES people(id) ON DELETE SET NULL,
+ status TEXT NOT NULL DEFAULT 'suggested' CHECK(status IN ('suggested','confirmed','excluded')),
+ UNIQUE(photo,revision,model,x,y,w,h)
+);
+CREATE INDEX faces_person ON faces(person) WHERE status<>'excluded';
+CREATE INDEX faces_photo ON faces(photo,revision);
+CREATE TABLE face_rejections (
+ face INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+ person INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+ PRIMARY KEY(face,person)
+);
+CREATE TABLE people_purges (
+ id INTEGER PRIMARY KEY,
+ purged_at INTEGER NOT NULL,
+ scope TEXT NOT NULL
+);
+INSERT OR IGNORE INTO migrations VALUES(2,unixepoch());
+PRAGMA user_version=2;
+`
+
 type store struct{ write, read *sql.DB }
 
 func openStore(ctx context.Context, state, root, cache, backup string) (*store, error) {
@@ -183,12 +221,22 @@ func openStore(ctx context.Context, state, root, cache, backup string) (*store, 
 	switch version {
 	case 0:
 		if err := transaction(ctx, w, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, schema)
+			if _, err := tx.ExecContext(ctx, schema); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, schemaV2)
 			return err
 		}); err != nil {
 			return nil, err
 		}
 	case 1:
+		if err := transaction(ctx, w, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, schemaV2)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	case 2:
 	default:
 		return nil, fmt.Errorf("unknown_database_version")
 	}

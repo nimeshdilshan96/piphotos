@@ -134,7 +134,7 @@ func verifySnapshot(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 1 {
+	if version != 1 && version != 2 {
 		return errors.New("unknown_database_version")
 	}
 	var tables int

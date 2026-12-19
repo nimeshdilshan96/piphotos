@@ -24,6 +24,9 @@ func (s *Service) claim(ctx context.Context, now time.Time, overnight bool) (*wo
 	kinds := []string{"preview"}
 	if overnight {
 		kinds = append(kinds, "places", "tags", "duplicates")
+		if s.cfg.People && s.faces != nil {
+			kinds = append(kinds, "faces")
+		}
 	}
 	for range kinds {
 		index := s.nextKind % len(kinds)
@@ -42,6 +45,10 @@ func (s *Service) claim(ctx context.Context, now time.Time, overnight bool) (*wo
 			if s.tagger == nil {
 				continue
 			}
+		case "faces":
+			if !s.cfg.People || s.faces == nil {
+				continue
+			}
 		}
 		j := &work{kind: kind, token: hex.EncodeToString(randomToken())}
 		oldFirst := s.slots%5 == 4
@@ -53,6 +60,8 @@ func (s *Service) claim(ctx context.Context, now time.Time, overnight bool) (*wo
 			version = s.places.version
 		case "tags":
 			version = s.tagger.version
+		case "faces":
+			version = s.faces.version
 		}
 		err := transaction(ctx, s.db.write, func(tx *sql.Tx) error {
 			err := tx.QueryRowContext(ctx, `

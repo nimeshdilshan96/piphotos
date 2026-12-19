@@ -270,10 +270,19 @@ func (s *Service) enqueueStages(ctx context.Context, tx *sql.Tx, p *library.Phot
 		}
 	}
 	if s.tagger != nil {
-		return enqueue(ctx, tx, "tags", id, revision, s.tagger.version, priority, now, "queued")
+		if err := enqueue(ctx, tx, "tags", id, revision, s.tagger.version, priority, now, "queued"); err != nil {
+			return err
+		}
+	} else if s.cfg.TagsProvider != "" || s.cfg.TagsModel != "" {
+		if err := enqueue(ctx, tx, "tags", id, revision, "no-model", priority, now, "blocked"); err != nil {
+			return err
+		}
 	}
-	if s.cfg.TagsProvider != "" || s.cfg.TagsModel != "" {
-		return enqueue(ctx, tx, "tags", id, revision, "no-model", priority, now, "blocked")
+	if s.faces != nil {
+		return enqueue(ctx, tx, "faces", id, revision, s.faces.version, priority, now, "queued")
+	}
+	if s.cfg.People && (s.cfg.FaceProvider != "" || s.cfg.FaceModel != "") {
+		return enqueue(ctx, tx, "faces", id, revision, "no-model", priority, now, "blocked")
 	}
 	return nil
 }
