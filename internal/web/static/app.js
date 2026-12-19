@@ -81,6 +81,8 @@
   const photoTags=new Map()
   let peopleData={state:'disabled',people:[]},peopleAlbum,peopleRequest=0,peopleChecked=0
   const personNames=new Map()
+  let favoritesData={state:'disabled',photos:[]},favoritesAlbum,favoritesRequest=0,favoritesChecked=0,favoritesOnly=false
+  const favoriteIds=new Set()
   let dupState='unknown',dupData={state:'disabled',groups:[]},dupAlbum,dupRequest=0
   function refreshAtlas(changed) {
     if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
@@ -175,6 +177,108 @@
     load()
   }
 
+  function syncFavoriteButtons() {
+    for (const [id, t] of state.tiles) {
+      const btn = t.querySelector('.tile-fav');
+      if (!btn) continue;
+      const fav = favoriteIds.has(id);
+      btn.setAttribute('aria-pressed', fav ? 'true' : 'false');
+      btn.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites');
+    }
+    viewer.refreshFavorite?.();
+  }
+
+  function refreshFavorites(changed) {
+    if (!changed && Date.now() - favoritesChecked < REFRESH_MS - 1000) return;
+    favoritesChecked = Date.now();
+    const album = state.album, request = ++favoritesRequest;
+    if (favoritesAlbum !== album) {
+      favoritesAlbum = album;
+    }
+    async function load() {
+      let data;
+      try { data = await getJSON('/api/favorites?album=' + encodeURIComponent(album)); }
+      catch { data = { state: 'unavailable', photos: [] }; }
+      if (request !== favoritesRequest || album !== state.album) return;
+      const navLink = $('favorites-nav');
+      if (data.state === 'ready') {
+        navLink.removeAttribute('aria-disabled');
+        gallery.dataset.favorites = 'ready';
+      } else {
+        navLink.setAttribute('aria-disabled', 'true');
+        delete gallery.dataset.favorites;
+        if (favoritesOnly) {
+          favoritesOnly = false;
+          updateNavCurrent();
+        }
+      }
+      const same = JSON.stringify(data) === JSON.stringify(favoritesData);
+      favoritesData = data;
+      if (same) return;
+      favoriteIds.clear();
+      for (const id of data.photos || []) favoriteIds.add(id);
+      syncFavoriteButtons();
+      if (favoritesOnly) renderGallery();
+    }
+    load();
+  }
+
+  async function toggleFavorite(p) {
+    if (!p || favoritesData.state !== 'ready') return;
+    const prev = favoriteIds.has(p.id);
+    const next = !prev;
+    if (next) favoriteIds.add(p.id);
+    else favoriteIds.delete(p.id);
+    syncFavoriteButtons();
+    if (favoritesOnly && !next) renderGallery();
+    try {
+      const res = await fetch('/api/photos/' + encodeURIComponent(p.id) + '/favorite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ favorite: next }),
+      });
+      if (!res.ok) throw new Error('Favorite failed');
+      favoritesData = {
+        state: favoritesData.state,
+        photos: [...favoriteIds],
+      };
+    } catch {
+      if (prev) favoriteIds.add(p.id);
+      else favoriteIds.delete(p.id);
+      syncFavoriteButtons();
+      if (favoritesOnly) renderGallery();
+    }
+  }
+
+  function updateNavCurrent() {
+    const photosLink = document.querySelector('header nav a[href="#products"]');
+    const favLink = $('favorites-nav');
+    if (favoritesOnly) {
+      favLink.setAttribute('aria-current', 'page');
+      photosLink?.removeAttribute('aria-current');
+    } else {
+      favLink.removeAttribute('aria-current');
+      photosLink?.setAttribute('aria-current', 'page');
+    }
+  }
+
+  $('favorites-nav')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    const navLink = $('favorites-nav');
+    if (navLink.getAttribute('aria-disabled') === 'true') return;
+    favoritesOnly = !favoritesOnly;
+    document.querySelector('header nav')?.classList.remove('open');
+    updateNavCurrent();
+    renderGallery();
+    $('products')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  document.querySelector('header nav a[href="#products"]')?.addEventListener('click', () => {
+    if (!favoritesOnly) return;
+    favoritesOnly = false;
+    updateNavCurrent();
+    renderGallery();
+  });
+
   async function refreshDuplicates(force) {
     if(dupState==='disabled')return
     const album=state.album
@@ -218,6 +322,7 @@
       refreshAtlas(!samePhotos);
       refreshTags(!samePhotos);
       refreshPeople(!samePhotos);
+      refreshFavorites(!samePhotos);
       if (!samePhotos || dupState === 'unknown') refreshDuplicates(!samePhotos);
       if (samePhotos) {
         // Keep the grid mounted during polling. Filtered results share these objects.
@@ -559,10 +664,10 @@ follow()
   window.addEventListener('resize',track)
   function renderGallery(){
     const query=search.value.trim().toLowerCase()
-    state.photos=state.source.filter(p=>!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])],...[...(personNames.get(p.id)||[])]].join(' ').toLowerCase().includes(query))
+    state.photos=state.source.filter(p=>(!favoritesOnly||favoriteIds.has(p.id))&&(!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])],...[...(personNames.get(p.id)||[])]].join(' ').toLowerCase().includes(query)))
     if($('order').selectedIndex)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
-    $('collection').textContent=state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
+    $('collection').textContent=favoritesOnly?'FAVORITES':state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
     const grid=gallery.querySelector('.grid') || el('div','grid')
     const cards=state.photos.map((p,i)=>{
       const card=tile(p,i)
@@ -578,6 +683,10 @@ follow()
     updateAtlas(cards,mapData)
     if(!cards.length){
       $('products').textContent=''
+      if(favoritesOnly&&!query){
+        showMessage('No favorite photos yet','Click the heart on any photo to add it to Favorites.')
+        return
+      }
       const emptyHint=tagsData.state==='ready'?'Try another name, album, tag or date.':'Try another name, album or date.'
       showMessage(query?'No matching photos':'No photos yet',query?emptyHint:'Upload photos to get started.')
       return
@@ -601,6 +710,16 @@ follow()
       const ov = el('span', 'pending-overlay');
       ov.append(icon('loader', 'spinner'));
       t.append(ov);
+      const favBtn = el('button', 'tile-fav');
+      favBtn.type = 'button';
+      favBtn.append(icon('heart'));
+      favBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const photo = state.source.find((x) => x.id === t.dataset.id);
+        if (photo) toggleFavorite(photo);
+      });
+      t.append(favBtn);
       t.addEventListener('click', (e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
@@ -613,6 +732,12 @@ follow()
     t.dataset.id = p.id;
     const d = parseTaken(p.taken);
     t.setAttribute('aria-label', 'Open ' + p.name + ', ' + fmtDate.format(d));
+    const favBtn = t.querySelector('.tile-fav');
+    if (favBtn) {
+      const fav = favoriteIds.has(p.id);
+      favBtn.setAttribute('aria-pressed', fav ? 'true' : 'false');
+      favBtn.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites');
+    }
 
     updateThumbnail(t, p);
     return t;
@@ -736,6 +861,7 @@ follow()
         spinnerTimer = setTimeout(() => { if (t === token) loading.hidden = false; }, SPINNER_DELAY_MS);
       }
       loadPhotoTags(p, t);
+      refreshFavoriteView();
       strip();
       preload(i + 1);
       preload(i - 1);
@@ -818,6 +944,19 @@ follow()
       if (i >= 0) index = i;
     }
 
+    function refreshFavoriteView() {
+      const btn = $('v-fav');
+      if (!btn) return;
+      if (root.hidden || !currentPhoto || favoritesData.state !== 'ready') {
+        btn.hidden = true;
+        return;
+      }
+      const fav = favoriteIds.has(currentPhoto.id);
+      btn.hidden = false;
+      btn.setAttribute('aria-pressed', fav ? 'true' : 'false');
+      btn.textContent = fav ? 'Remove from favorites' : 'Add to favorites';
+    }
+
     function refreshTagsView() {
       if (root.hidden || !currentPhoto) return;
       loadPhotoTags(currentPhoto, token);
@@ -830,6 +969,10 @@ follow()
       if (e.key === 'Escape') { e.preventDefault(); close(); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); show(index - 1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); show(index + 1); }
+      else if ((e.key === 'f' || e.key === 'F') && currentPhoto && favoritesData.state === 'ready') {
+        e.preventDefault();
+        toggleFavorite(currentPhoto);
+      }
       else if (e.key === 'Tab') {
         const f = focusables();
         if (!f.length) return;
@@ -840,6 +983,9 @@ follow()
       }
     });
 
+    $('v-fav')?.addEventListener('click', () => {
+      if (currentPhoto) toggleFavorite(currentPhoto);
+    });
     $('v-close').addEventListener('click', () => close());
     window.addEventListener('popstate', () => close(true));
 
@@ -864,7 +1010,7 @@ follow()
       if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) show(index + (dx < 0 ? 1 : -1));
     }, { passive: true });
 
-    return { open, close, refresh, refreshTags: refreshTagsView };
+    return { open, close, refresh, refreshTags: refreshTagsView, refreshFavorite: refreshFavoriteView };
   })();
 
   // ---------- Duplicates (read-only) ----------
