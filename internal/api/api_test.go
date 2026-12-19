@@ -817,3 +817,50 @@ func TestPeopleDisabledByDefaultAndEnabledEndpoints(t *testing.T) {
 		t.Fatalf("POST purge = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestFavoritesAPI(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	p := e.lib.All()[0]
+
+	// Disabled by default.
+	if rec := e.get("/api/favorites"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"disabled"`) {
+		t.Fatalf("GET /api/favorites disabled = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(httptest.NewRequest("POST", "/api/photos/"+p.ID+"/favorite", strings.NewReader(`{"favorite":true}`))); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST favorite disabled = %d, want 503", rec.Code)
+	}
+
+	// Enable callbacks.
+	favSet := map[string]bool{}
+	e.srv.Favorites = func(_ context.Context, photos []*library.Photo) (processing.FavoritesData, error) {
+		ids := []string{}
+		for _, ph := range photos {
+			if favSet[ph.ID] {
+				ids = append(ids, ph.ID)
+			}
+		}
+		return processing.FavoritesData{State: "ready", Photos: ids}, nil
+	}
+	e.srv.SetFavorite = func(_ context.Context, ph *library.Photo, fav bool) (bool, error) {
+		favSet[ph.ID] = fav
+		return fav, nil
+	}
+
+	if rec := e.do(httptest.NewRequest("POST", "/api/photos/"+p.ID+"/favorite", strings.NewReader(`{"favorite":true,"extra":1}`))); rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST unknown field = %d, want 400", rec.Code)
+	}
+	if rec := e.do(httptest.NewRequest("POST", "/api/photos/"+p.ID+"/favorite", strings.NewReader(`{"favorite":true}`))); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"favorite":true`) {
+		t.Fatalf("POST favorite true = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.get("/api/favorites"); rec.Code != 200 || !strings.Contains(rec.Body.String(), p.ID) {
+		t.Fatalf("GET /api/favorites after set = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(httptest.NewRequest("POST", "/api/photos/"+p.ID+"/favorite", strings.NewReader(`{"favorite":false}`))); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"favorite":false`) {
+		t.Fatalf("POST favorite false = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.get("/api/favorites"); rec.Code != 200 || strings.Contains(rec.Body.String(), p.ID) {
+		t.Fatalf("GET /api/favorites after unset = %d %s", rec.Code, rec.Body.String())
+	}
+}

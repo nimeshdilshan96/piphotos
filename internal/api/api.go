@@ -50,6 +50,8 @@ type Server struct {
 	UpdateFace       func(context.Context, int64, processing.FaceAction) error
 	FaceCrop         func(context.Context, int64) (processing.FaceCropBox, error)
 	PurgePeople      func(context.Context) error
+	Favorites        func(context.Context, []*library.Photo) (processing.FavoritesData, error)
+	SetFavorite      func(context.Context, *library.Photo, bool) (bool, error)
 	// Web is the embedded front end, served at /.
 	Web fs.FS
 	// Now is replaceable in tests; it decides the Uploads/YYYY/MM folder.
@@ -72,6 +74,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/processing/status", s.processingStatus)
 	mux.HandleFunc("GET /api/map", s.locationMap)
 	mux.HandleFunc("GET /api/tags", s.tags)
+	mux.HandleFunc("GET /api/favorites", s.favorites)
 	mux.HandleFunc("GET /api/duplicates", s.duplicates)
 	mux.HandleFunc("GET /api/people", s.people)
 	mux.HandleFunc("POST /api/people/purge", s.purgePeople)
@@ -83,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/albums/{album}", s.album)
 	mux.HandleFunc("GET /api/photos/{id}/tags", s.photoTags)
 	mux.HandleFunc("POST /api/photos/{id}/tags", s.updatePhotoTag)
+	mux.HandleFunc("POST /api/photos/{id}/favorite", s.setFavorite)
 	mux.HandleFunc("GET /api/photos/{id}/thumb", s.thumb(thumbs.Small))
 	mux.HandleFunc("GET /api/photos/{id}/large", s.thumb(thumbs.Large))
 	mux.HandleFunc("GET /api/photos/{id}/original", s.original)
@@ -468,6 +472,57 @@ func (s *Server) updatePhotoTag(w http.ResponseWriter, r *http.Request) {
 		Photo string                `json:"photo"`
 		Tags  []processing.PhotoTag `json:"tags"`
 	}{p.ID, tags})
+}
+
+func (s *Server) favorites(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.Favorites == nil {
+		writeJSON(w, http.StatusOK, processing.FavoritesData{State: "disabled", Photos: []string{}})
+		return
+	}
+	list, ok := s.albumList(w, r.URL.Query().Get("album"))
+	if !ok {
+		return
+	}
+	data, err := s.Favorites(r.Context(), list)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "favorites unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.SetFavorite == nil {
+		writeError(w, http.StatusServiceUnavailable, "favorites disabled")
+		return
+	}
+	p, ok := s.photo(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Favorite *bool `json:"favorite"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Favorite == nil || dec.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid favorite request")
+		return
+	}
+	fav, err := s.SetFavorite(r.Context(), p, *req.Favorite)
+	switch {
+	case errors.Is(err, processing.ErrPhotoNotIndexed):
+		writeError(w, http.StatusNotFound, "photo not indexed")
+		return
+	case errors.Is(err, processing.ErrSourceUnavailable), err != nil:
+		writeError(w, http.StatusServiceUnavailable, "favorites unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Favorite bool `json:"favorite"`
+	}{fav})
 }
 
 func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) {

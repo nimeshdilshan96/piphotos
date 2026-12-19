@@ -188,7 +188,7 @@ func (s *Service) Tags(ctx context.Context, photos []*library.Photo) (TagsData, 
 		SELECT p.path,p.size,p.mtime_ns,a.origin,a.model,a.value,a.confidence,a.decision
 		FROM annotations a
 		JOIN photos p ON p.id=a.photo AND p.revision=a.revision
-		WHERE p.missing_at IS NULL
+		WHERE p.missing_at IS NULL AND a.origin<>'favorite'
 		ORDER BY p.path,a.value`)
 	if err != nil {
 		return TagsData{}, err
@@ -265,7 +265,7 @@ func (s *Service) readPhotoTags(ctx context.Context, id, revision int64) ([]Phot
 	rows, err := s.db.read.QueryContext(ctx, `
 		SELECT origin,model,value,confidence,decision
 		FROM annotations
-		WHERE photo=? AND revision=?`, id, revision)
+		WHERE photo=? AND revision=? AND origin<>'favorite'`, id, revision)
 	if err != nil {
 		return nil, err
 	}
