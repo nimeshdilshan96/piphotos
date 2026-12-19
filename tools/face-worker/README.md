@@ -52,4 +52,10 @@ PIPHOTOS_FACE_MATCH_THRESHOLD=0.363
 - **Different-person cosine similarity:** `0.1909` (well below OpenCV Zoo's `0.363` match threshold)
 - **Local Mac speed (single-threaded):** `~595 ms/photo`
 
-_Pi 5 static ARM64 benchmark pending rollout approval (live Pi untouched while tagging completes)._
+## Pi 5 Static ARM64 Benchmark (`admin@10.0.0.24`)
+- **Static binary (`face-worker-linux-arm64`):** `762 KiB` (`not a dynamic executable`), SHA-256 `494408db46fa26e4ff17970ed9d24013788d087288ce6eafbb0467a14d626b25`
+- **Combined model (`face-yunet-sface-q8.bin`):** `9.62 MiB`, SHA-256 `92e3f3f78abc4595e6505ebe486a9fba02d180bdd82ac9ba70af89b391ee4c41`
+- **Sandboxed execution:** `/usr/bin/bwrap --unshare-all --die-with-parent --new-session` as `piphotos`, verified under `systemd-run -p MemoryMax=400M -p NoNewPrivileges=yes`
+- **Speed (single-threaded, 3 runs each):** **`1.413 s/photo`** average (`face1.jpg`: `1.456s`, `1.516s`, `1.375s`; `face2.jpg`: `1.373s`, `1.367s`, `1.390s`)
+- **Peak RSS:** **`11.22 MiB`** (`11,488 KiB`)
+- **Output check:** `face1.jpg` quality `0.9135` (norm `1.00003`), `face2.jpg` quality `0.9184` (norm `0.99998`), cross-person cosine `0.18693` (vs `0.363` match threshold)
