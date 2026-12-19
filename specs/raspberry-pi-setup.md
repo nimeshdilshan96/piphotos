@@ -235,19 +235,16 @@ Set `PIPHOTOS_STATE=...` on the `-restore-state` command if you use a non-defaul
 - **Different photo library.** Use a fresh private state directory and separate cache. Do not reuse another library's identity or job history.
 - **Unexpected power loss.** The durable queue supports recovery of interrupted jobs. Verify the drive and service first. Do not delete the database to clear a temporary pause.
 
-## Proposed next milestone
+## Installer milestone (implemented)
 
-The current app already handles discovery, queueing and location processing. The main opportunity is to automate the installation and initial backlog. The following items are proposals. The repository currently uses the Makefile workflow above.
+The repository now includes the automated installer workflow alongside the Makefile workflow:
 
-| Improvement | Intended behavior |
+| Improvement | Current behavior |
 | --- | --- |
-| Interactive installer | Detect OS architecture, list mounted drives, ask for the library and time zone, verify permissions and space, and configure systemd. Show the planned changes before applying them. Never format a drive or recursively change original ownership. |
-| Release binaries | Publish versioned ARM64 and ARMv7 builds with checksums. Verify the selected download before installation so the owner can install directly on the Pi without a Go toolchain. |
-| Configuration template | Supply an example environment file with documented paths, sharing controls, backup destination and defaults. Preserve existing settings on repeat runs. |
-| First-run processing | Offer to start an initial backfill immediately. Persist progress, prioritize browsing, resume after interruption and return to the normal overnight schedule when complete. |
-| Settings progress | Show discovery, preview, GPS eligibility, resolved places and duplicate jobs separately. Explain paused or unsupported items. Avoid a single percentage using the wrong denominator. |
-| Independent controls | Consider an explicit duplicate detection switch and offer map sharing separately from private processing. |
-
-A future installer should pass fresh-install, repeat-install, missing-drive, read-only library, low-space, reboot and interrupted-backfill tests on both supported architectures. Verify original hashes before and after an isolated test. Confirm that an installation without map sharing exposes no place associations through the map API.
+| Interactive installer | [`deploy/install.sh`](../deploy/install.sh) detects `arm64`/`armv7`, lists mounted drives, prompts for paths, time zone, and opt-in switches, verifies readability, path separation, free space, and SHA-256 checksums, previews all planned changes before applying (with `--dry-run` and `--non-interactive`), and configures `systemd`. Never formats a drive or recursively `chown`s originals. |
+| Release binaries | `make release-artifacts` builds ARM64 and ARMv7 binaries with `piphotos.service`, `piphotos.env.example`, `install.sh`, and `SHA256SUMS`; [`.github/workflows/release.yml`](../.github/workflows/release.yml) publishes them on `v*` tags after passing Go, vet, and installer tests. |
+| Configuration template | [`deploy/piphotos.env.example`](../deploy/piphotos.env.example) documents core paths, processing/backfill defaults, backup destination, and optional features. Repeat installer runs preserve existing custom keys. |
+| First-run processing | `PIPHOTOS_INITIAL_BACKFILL=true` runs queued jobs immediately during daytime while pausing for foreground previews and resource limits, persists `initial_backfill_done` in SQLite once caught up, and drops back to the normal overnight schedule. |
+| Installer tests | [`deploy/install_test.sh`](../deploy/install_test.sh) verifies fresh install, repeat install preserving custom keys, missing photo dir, read-only photo library, low disk space, `--dry-run`, SHA-256 checksum verification (valid & tampered), and `/api/map` disabled when `PIPHOTOS_MAP=false`. |
 
 The target experience is to select the existing photo folder once, start browsing and let PiPhotos maintain the library automatically.

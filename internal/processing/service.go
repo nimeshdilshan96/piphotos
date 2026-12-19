@@ -43,8 +43,9 @@ type Service struct {
 	pause       string
 	degraded    map[string]bool
 	storage     []Volume
-	manualUntil time.Time
-	slots       int
+	manualUntil    time.Time
+	backfillActive bool
+	slots          int
 	nextKind    int
 }
 
@@ -199,6 +200,12 @@ func (s *Service) run(ctx context.Context) {
 	defer ticker.Stop()
 	healthyAfter := time.Time{}
 	manualUntil := time.Time{}
+	backfill := false
+	if s.cfg.InitialBackfill {
+		done, err := s.initialBackfillDone(ctx)
+		s.recordError("initial_backfill_check", err)
+		backfill = err == nil && !done
+	}
 	night, maintenanceFinished := "", false
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -235,6 +242,7 @@ func (s *Service) run(ctx context.Context) {
 		}
 		s.mu.Lock()
 		s.manualUntil = manualUntil
+		s.backfillActive = backfill
 		s.pause, s.storage = reason, storage
 		s.mu.Unlock()
 		if backupNow {
@@ -249,7 +257,7 @@ func (s *Service) run(ctx context.Context) {
 		manual := now.Before(manualUntil)
 		if reason == "" && phase != "maintenance" {
 			overnight := phase == "overnight" && !maintenanceFinished
-			j, err := s.claim(ctx, now, overnight || manual)
+			j, err := s.claim(ctx, now, overnight || manual || backfill)
 			s.recordError("claim", err)
 			if err == nil && j != nil {
 				jobCtx := ctx
@@ -262,6 +270,15 @@ func (s *Service) run(ctx context.Context) {
 				s.process(jobCtx, ctx, j)
 				cancel()
 				progress = true
+			} else if err == nil && j == nil && backfill {
+				done, cerr := s.tryCompleteInitialBackfill(ctx, now)
+				s.recordError("initial_backfill_done", cerr)
+				if cerr == nil && done {
+					backfill = false
+					s.mu.Lock()
+					s.backfillActive = false
+					s.mu.Unlock()
+				}
 			}
 		}
 
@@ -274,6 +291,31 @@ func (s *Service) run(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Service) initialBackfillDone(ctx context.Context) (bool, error) {
+	var v string
+	err := s.db.read.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='initial_backfill_done'`).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return v != "", err
+}
+
+func (s *Service) tryCompleteInitialBackfill(ctx context.Context, now time.Time) (bool, error) {
+	var scanned, pending int
+	if err := s.db.read.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM settings WHERE key='last_scan'),
+		       (SELECT count(*) FROM jobs WHERE status IN ('queued','running','retry'))`).Scan(&scanned, &pending); err != nil {
+		return false, err
+	}
+	if scanned == 0 || pending > 0 {
+		return false, nil
+	}
+	_, err := s.db.write.ExecContext(ctx, `
+		INSERT INTO settings(key,value) VALUES('initial_backfill_done',?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, now.UTC().Format(time.RFC3339))
+	return err == nil, err
 }
 
 func phaseAt(now time.Time, w window) string {

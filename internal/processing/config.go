@@ -13,6 +13,7 @@ import (
 type Config struct {
 	Enabled                                                                                bool
 	People                                                                                 bool
+	InitialBackfill                                                                        bool
 	State, Cache, Backup, Mount, Places, PlacesSHA256, TagsProvider, TagsModel, TagsSHA256 string
 	TagsProviderSHA256, TagsVersion                                                        string
 	FaceProvider, FaceProviderSHA256, FaceModel, FaceModelSHA256, FaceVersion              string
@@ -30,8 +31,9 @@ type Config struct {
 func ConfigFromEnv(cache string, previews bool) (Config, error) {
 	on := os.Getenv("PIPHOTOS_PROCESSING")
 	peopleOn := os.Getenv("PIPHOTOS_PEOPLE")
+	backfillOn := os.Getenv("PIPHOTOS_INITIAL_BACKFILL")
 	c := Config{
-		Enabled: on == "true", People: peopleOn == "true", Cache: cache, Previews: previews, Zone: time.Local,
+		Enabled: on == "true", People: peopleOn == "true", InitialBackfill: backfillOn == "true", Cache: cache, Previews: previews, Zone: time.Local,
 		State:              env("PIPHOTOS_STATE", "/var/lib/piphotos/state"),
 		Backup:             os.Getenv("PIPHOTOS_STATE_BACKUP"),
 		Mount:              os.Getenv("PIPHOTOS_SOURCE_MOUNT"),
@@ -54,6 +56,9 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 	}
 	if peopleOn != "" && peopleOn != "true" && peopleOn != "false" {
 		return c, fmt.Errorf("invalid_people_switch")
+	}
+	if backfillOn != "" && backfillOn != "true" && backfillOn != "false" {
+		return c, fmt.Errorf("invalid_initial_backfill_switch")
 	}
 	if !c.Enabled {
 		return c, nil

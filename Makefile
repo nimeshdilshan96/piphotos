@@ -27,7 +27,7 @@ endif
 
 PI_BIN := bin/$(BINARY)-linux-$(ARCH)
 
-.PHONY: build run test vet pi deploy logs clean
+.PHONY: build run test vet pi deploy release-artifacts logs clean
 
 build:
 	$(BUILD) -o bin/$(BINARY) .
@@ -64,6 +64,20 @@ deploy: pi
 	@ssh $(PI) 'for i in $$(seq 1 30); do \
 	  if curl -fsS http://127.0.0.1:$(PORT)/healthz >/dev/null 2>&1; then echo "piphotos is up"; exit 0; fi; sleep 1; done; \
 	  echo "piphotos did not become healthy:"; sudo systemctl status --no-pager piphotos; exit 1'
+
+release-artifacts:
+	rm -rf dist
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(BUILD) -o dist/$(BINARY)-linux-arm64 .
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 $(BUILD) -tags noasm -o dist/$(BINARY)-linux-arm .
+	cp deploy/piphotos.service deploy/piphotos.env.example deploy/install.sh dist/
+	chmod 0755 dist/install.sh
+	cd dist && if command -v sha256sum >/dev/null 2>&1; then \
+	  sha256sum $(BINARY)-linux-arm64 $(BINARY)-linux-arm piphotos.service piphotos.env.example install.sh > SHA256SUMS; \
+	else \
+	  shasum -a 256 $(BINARY)-linux-arm64 $(BINARY)-linux-arm piphotos.service piphotos.env.example install.sh > SHA256SUMS; \
+	fi
+	@echo "built release artifacts in dist/"
 
 logs:
 	@test -n "$(PI)" || { echo "usage: make logs PI=user@host"; exit 1; }

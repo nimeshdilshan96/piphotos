@@ -33,6 +33,18 @@ getconf LONG_BIT   # 32 or 64: is the OS 32- or 64-bit?
 
 ## Install
 
+### Option 1: Interactive installer (recommended on the Pi)
+
+No Go toolchain is needed on the Pi when installing from a release:
+
+```sh
+bash deploy/install.sh
+```
+
+`deploy/install.sh` detects `arm64`/`armv7`, lists mounted drives, prompts for library/cache/state/backup paths, time zone, and opt-in features (including `PIPHOTOS_INITIAL_BACKFILL`), verifies readability, path separation, free disk space, and SHA-256 checksums, previews planned changes before applying, and configures `systemd` while preserving existing custom keys in `/etc/default/piphotos`. Use `--dry-run` to preview without modifying anything, or see `deploy/piphotos.env.example` for all documented settings.
+
+### Option 2: Build and deploy with `make`
+
 You need Go 1.26.4 or newer on the machine you build on, plus SSH access to the Pi as a user with `sudo`.
 
 ```sh
@@ -88,6 +100,7 @@ Set `PIPHOTOS_PROCESSING=true` to enable the durable index and single background
 | `PIPHOTOS_MAP` | `false` | Allow gallery viewers to see resolved places and associated photos. Requires processing. |
 | `PIPHOTOS_STATE` | `/var/lib/piphotos/state` | Private directory for SQLite and its journal files. Use a directory separate from the originals and thumbnails. |
 | `PIPHOTOS_TIME_ZONE` | System local zone | IANA time zone for the worker schedule, such as `Europe/Oslo`. |
+| `PIPHOTOS_INITIAL_BACKFILL` | `false` | Run one immediate daytime backfill (still pausing for browsing and resource pressure), then return permanently to the overnight schedule. |
 | `PIPHOTOS_PROCESSING_WINDOW` | `01:00-05:00` | Local times for nightly work. The last 15 minutes of the default window are reserved for maintenance. |
 | `PIPHOTOS_STATE_BACKUP` | Unset | Existing private (`0700`, owned by `piphotos`) directory for `library-backup.db`, such as on an ext4 external drive alongside `photos` and `piphotos-cache`. This backup covers processing state. |
 | `PIPHOTOS_SOURCE_MOUNT` | Unset | Exact Linux mount point containing the originals, such as `/mnt/photos`. Set this for removable sources. |
