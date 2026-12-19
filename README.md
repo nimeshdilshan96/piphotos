@@ -104,7 +104,13 @@ With processing enabled, the app automatically uses the [bundled offline places]
 
 Set `PIPHOTOS_MAP=true` alongside `PIPHOTOS_PROCESSING=true` and restart to share city and country labels with everyone who can access this gallery. The map reads existing results from SQLite and refreshes with the gallery. Enabling sharing reuses current matches. A new resolver or dataset version schedules fresh lookups for eligible photos during reconciliation. The [map guide](specs/frontend/03-location-map.md) explains the labels, sampling and idle preview. Search by city or country to narrow the grid. Photos without matches remain in Photos. Map positions are abstract. Straight links connect places in the same country and curves connect countries. Links describe neighboring photo times, not verified trips. The map response omits GPS coordinates. Original downloads may still include EXIF.
 
-For a custom dataset, prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB. Tags and precise photo locations stay inside private state. Face processing requires a future authenticated owner interface.
+For a custom dataset, prepare a JSON object with `version`, `attribution`, `license`, `date`, `countries` and `cities`. A country has `code` (two uppercase letters), `name` and `polygons`. Use GeoJSON-style polygon arrays with a closed exterior ring and optional closed holes, splitting polygons at the antimeridian. A city has a unique string `id`, `name`, `country` code and `point` in longitude, latitude order. Keep the file at or below 16 MiB.
+
+Two additional Milestone 4 features are independently opt-in (both default to `false` and require `PIPHOTOS_PROCESSING=true`):
+- **Object & scene tags (`PIPHOTOS_TAGS=true`).** Enables tag search and clean read-only tag pills in the photo viewer using the 114-label non-identity vocabulary (`tags-v2` in `internal/processing/tags.go`), filtered by `PIPHOTOS_TAG_MIN_CONFIDENCE` (default `0.35`; calibrated to `0.0008` for the multi-prompt SigLIP 2 INT8 model). Automatic overnight tagging stays in a sandboxed static ARM64 binary configured via the five `PIPHOTOS_TAG_*` variables documented in [tools/siglip2-tagger/README.md](tools/siglip2-tagger/README.md). The core Go server stays 100% ML-free.
+- **Read-only duplicate review (`PIPHOTOS_DUPLICATES=true`).** Adds a **Duplicates** modal in Settings listing confirmed `exact` copies (matching SHA-256 digests) and `similar` candidates. Original files are never modified or deleted.
+
+Precise photo locations stay inside private state. Face processing requires a future authenticated owner interface (Milestone 5).
 
 To restore processing state, stop the service, move any existing state directory aside as a recovery copy, and run `sudo -u piphotos /usr/local/bin/piphotos -restore-state /path/to/library-backup.db` (set `PIPHOTOS_STATE` if using a non-default state path). It verifies the snapshot, refuses to overwrite existing state, and writes `library.db` with mode `0600`. Restart against the same source library. Keep original-photo backups separately.
 
@@ -208,6 +214,10 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 | POST | `/api/upload` | `multipart/form-data`, one or more files. Returns `201 {ids: [...]}`. Errors: `413` too large, `415` not an image. |
 | GET | `/api/status` | `{photos, lastBackup}` |
 | GET | `/api/map?album=_all` | Sharing state, resolved place labels, gallery photo IDs and adjacent photo pairs. Omit album for the whole gallery. |
+| GET | `/api/tags?album=_all` | Tag state and effective tag-to-photo associations when `PIPHOTOS_TAGS=true` (otherwise `state: "disabled"`). |
+| GET | `/api/photos/{id}/tags` | Effective tags for one photo when `PIPHOTOS_TAGS=true`. |
+| POST | `/api/photos/{id}/tags` | Tag review action (`add`, `accept`, `reject`, `rename`, `remove`) when `PIPHOTOS_TAGS=true`. |
+| GET | `/api/duplicates?album=_all` | Read-only confirmed exact copy and similar photo groups when `PIPHOTOS_DUPLICATES=true`. |
 | GET | `/api/processing/status` | Read-only worker phase, pause reason, scan time, job counts, storage and backup status. |
 | GET | `/healthz` | `ok` |
 

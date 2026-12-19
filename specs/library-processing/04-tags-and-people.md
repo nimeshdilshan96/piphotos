@@ -13,6 +13,8 @@ Run only locally installed, licensed models with pinned versions and verified ch
 3. Calibrate per-label thresholds on a reviewed local sample before enabling automatic display. Suppress unsupported and sensitive personal inferences.
 4. Distinguish suggestions from user tags. Allow accept, reject, rename and manual addition. Preserve rejections and manual edits across reprocessing. Update search incrementally.
 
+> **Current implementation (Milestone 4):** Ships the 114-label non-identity vocabulary (`vocabularyVersion = "2"`, `tags-v2` in `internal/processing/tags.go`), the standalone static ARM64 SigLIP 2 INT8 provider (`tools/siglip2-tagger/`), calibrated threshold filtering (`PIPHOTOS_TAG_MIN_CONFIDENCE`, tuned to `0.0008` on upright previews), immediate gallery search, and clean **read-only tag pills** in the photo viewer (omitting manual tag-entry UI clutter). Backend decision/rejection APIs (`POST /api/photos/{id}/tags`) remain implemented and enforced across reprocessing and model upgrades. People stays disabled pending Milestone 5 owner authentication.
+
 ## People
 
 1. Detect faces in oriented images. Store normalized boxes, quality, detector version and source revision. Skip tiny, blurred or obscured faces when recognition would be unreliable.
