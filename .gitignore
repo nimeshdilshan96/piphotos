@@ -7,3 +7,6 @@
 tools/siglip2-tagger/*.bin
 tools/siglip2-tagger/siglip2-tagger
 tools/siglip2-tagger/siglip2-tagger-*
+tools/face-worker/*.bin
+tools/face-worker/face-worker
+tools/face-worker/face-worker-*
