@@ -23,6 +23,7 @@ type Config struct {
 	TagMinConfidence                                                                       float64
 	FaceMinQuality                                                                         float64
 	FaceMatchThreshold                                                                     float64
+	PeopleMinPhotos                                                                        int
 	MissingGrace                                                                           time.Duration
 }
 
@@ -46,7 +47,7 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 		FaceModel:          os.Getenv("PIPHOTOS_FACE_MODEL"),
 		FaceModelSHA256:    os.Getenv("PIPHOTOS_FACE_MODEL_SHA256"),
 		FaceVersion:        os.Getenv("PIPHOTOS_FACE_MODEL_VERSION"),
-		PlaceRadiusKM:      25, TagMinConfidence: 0.35, FaceMinQuality: 0.55, FaceMatchThreshold: 0.55, MissingGrace: 30 * 24 * time.Hour,
+		PlaceRadiusKM:      25, TagMinConfidence: 0.35, FaceMinQuality: 0.55, FaceMatchThreshold: 0.55, PeopleMinPhotos: 1, MissingGrace: 30 * 24 * time.Hour,
 	}
 	if on != "" && on != "true" && on != "false" {
 		return c, fmt.Errorf("invalid_processing_switch")
@@ -109,6 +110,13 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 			return c, fmt.Errorf("invalid_face_match_threshold")
 		}
 		c.FaceMatchThreshold = th
+	}
+	if v := os.Getenv("PIPHOTOS_PEOPLE_MIN_PHOTOS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 100 {
+			return c, fmt.Errorf("invalid_people_min_photos")
+		}
+		c.PeopleMinPhotos = n
 	}
 	return c, nil
 }

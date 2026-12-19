@@ -175,6 +175,17 @@ func TestFaceDecodeAndClusteringLifecycle(t *testing.T) {
 		}
 	}
 
+	// Verify PeopleMinPhotos hides unnamed clusters below the minimum while keeping named ones.
+	s.cfg.PeopleMinPhotos = 3
+	filtered, err := s.People(t.Context(), photos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.People) != 0 {
+		t.Fatalf("expected 0 visible people (all unnamed < 3 photos), got %+v", filtered.People)
+	}
+	s.cfg.PeopleMinPhotos = 1
+
 	// Rename top person (count 2) to "Alice".
 	aliceID := data.People[0].ID
 	otherID := data.People[1].ID
@@ -182,6 +193,15 @@ func TestFaceDecodeAndClusteringLifecycle(t *testing.T) {
 	if err := s.UpdatePerson(t.Context(), aliceID, PersonAction{Action: "rename", Name: "Alice"}); err != nil {
 		t.Fatal(err)
 	}
+	s.cfg.PeopleMinPhotos = 3
+	filteredNamed, err := s.People(t.Context(), photos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filteredNamed.People) != 1 || filteredNamed.People[0].ID != aliceID {
+		t.Fatalf("expected named person Alice kept despite count < 3, got %+v", filteredNamed.People)
+	}
+	s.cfg.PeopleMinPhotos = 1
 	detail, err := s.Person(t.Context(), aliceID, photos)
 	if err != nil || detail.Name != "Alice" || len(detail.Faces) != 2 {
 		t.Fatalf("unexpected detail: %+v %v", detail, err)

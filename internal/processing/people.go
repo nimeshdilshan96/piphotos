@@ -375,7 +375,14 @@ func (s *Service) People(ctx context.Context, photos []*library.Photo) (PeopleDa
 	if err := rows.Err(); err != nil {
 		return PeopleData{}, err
 	}
+	minPhotos := s.cfg.PeopleMinPhotos
+	if minPhotos < 1 {
+		minPhotos = 1
+	}
 	for _, g := range groups {
+		if g.name == "" && len(g.photos) < minPhotos {
+			continue
+		}
 		cover := g.coverFace
 		if !g.seenCover || cover == 0 {
 			cover = g.bestFace
