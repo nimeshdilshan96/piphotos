@@ -87,6 +87,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/photos/{id}/tags", s.photoTags)
 	mux.HandleFunc("POST /api/photos/{id}/tags", s.updatePhotoTag)
 	mux.HandleFunc("POST /api/photos/{id}/favorite", s.setFavorite)
+	mux.HandleFunc("POST /api/photos/trash", s.trashPhotos)
+	mux.HandleFunc("GET /api/trash", s.trashList)
+	mux.HandleFunc("GET /api/trash/{id}/thumb", s.trashThumb)
+	mux.HandleFunc("POST /api/trash/{id}/restore", s.trashRestore)
+	mux.HandleFunc("DELETE /api/trash/{id}", s.trashPurge)
+	mux.HandleFunc("POST /api/trash/empty", s.trashEmpty)
 	mux.HandleFunc("GET /api/photos/{id}/thumb", s.thumb(thumbs.Small))
 	mux.HandleFunc("GET /api/photos/{id}/large", s.thumb(thumbs.Large))
 	mux.HandleFunc("GET /api/photos/{id}/original", s.original)
@@ -523,6 +529,142 @@ func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Favorite bool `json:"favorite"`
 	}{fav})
+}
+
+func (s *Server) trashPhotos(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 65536))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || len(req.IDs) == 0 || len(req.IDs) > 500 || dec.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid trash request")
+		return
+	}
+	trashed := 0
+	failed := []string{}
+	permDenied := 0
+	for _, id := range req.IDs {
+		err := s.Lib.Trash(id)
+		if err != nil {
+			failed = append(failed, id)
+			if errors.Is(err, os.ErrPermission) {
+				permDenied++
+			}
+			continue
+		}
+		trashed++
+	}
+	if trashed == 0 && permDenied == len(req.IDs) {
+		writeError(w, http.StatusForbidden, "photos directory is read-only")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Trashed int      `json:"trashed"`
+		Failed  []string `json:"failed"`
+	}{trashed, failed})
+}
+
+func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	items, err := s.Lib.TrashList()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read trash")
+		return
+	}
+	type trashItemJSON struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Album     string `json:"album"`
+		Size      int64  `json:"size"`
+		TrashedAt string `json:"trashedAt"`
+		Thumb     string `json:"thumb"`
+	}
+	out := make([]trashItemJSON, 0, len(items))
+	for _, it := range items {
+		out = append(out, trashItemJSON{
+			ID:        it.ID,
+			Name:      it.Name,
+			Album:     it.Album,
+			Size:      it.Size,
+			TrashedAt: it.TrashedAt.UTC().Format(time.RFC3339),
+			Thumb:     "/api/trash/" + url.PathEscape(it.ID) + "/thumb",
+		})
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Items []trashItemJSON `json:"items"`
+	}{out})
+}
+
+func (s *Server) trashThumb(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	_, full, err := s.Lib.ResolveTrash(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, library.ErrNotFound) || errors.Is(err, library.ErrBadPath) {
+			writeError(w, http.StatusNotFound, "trash item not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not open trash item")
+		return
+	}
+	var data []byte
+	if s.Thumbs != nil {
+		data, err = s.Thumbs.RenderSmallJPEG(full)
+	} else {
+		err = errors.New("thumbs unavailable")
+	}
+	if err != nil {
+		writeError(w, http.StatusNotFound, "preview unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(data)
+}
+
+func (s *Server) trashRestore(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	p, err := s.Lib.RestoreTrash(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, library.ErrNotFound) || errors.Is(err, library.ErrBadPath) {
+			writeError(w, http.StatusNotFound, "trash item not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not restore photo")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Restored bool   `json:"restored"`
+		ID       string `json:"id"`
+	}{true, p.ID})
+}
+
+func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	err := s.Lib.PurgeTrash(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, library.ErrNotFound) || errors.Is(err, library.ErrBadPath) {
+			writeError(w, http.StatusNotFound, "trash item not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not delete photo")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Deleted bool `json:"deleted"`
+	}{true})
+}
+
+func (s *Server) trashEmpty(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	deleted, err := s.Lib.EmptyTrash()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not empty trash")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Deleted int `json:"deleted"`
+	}{deleted})
 }
 
 func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) {

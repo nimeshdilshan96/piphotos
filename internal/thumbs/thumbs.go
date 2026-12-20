@@ -421,6 +421,28 @@ func (s *Service) Generate(p *library.Photo, size Size) error {
 	return s.write(p, Small, small, toSRGB(small, icc))
 }
 
+// RenderSmallJPEG decodes an arbitrary image file (including HEIC) and returns
+// an upright small JPEG preview in memory without touching the thumbnail cache.
+func (s *Service) RenderSmallJPEG(path string) ([]byte, error) {
+	format, ok, err := library.SniffFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("unsupported image format")
+	}
+	img, err := decodeFile(path, format, Small)
+	if err != nil {
+		return nil, err
+	}
+	small := Scale(img, Small)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: Small.quality()}); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 // decode returns an upright image of the original. For a small HEIC it uses
 // the embedded thumbnail when there is one, avoiding a full decode.
 func (s *Service) decode(p *library.Photo, size Size) (image.Image, error) {
@@ -428,13 +450,17 @@ func (s *Service) decode(p *library.Photo, size Size) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeFile(path, p.Format, size)
+}
+
+func decodeFile(path string, format library.Format, size Size) (image.Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 
-	switch p.Format {
+	switch format {
 	case library.HEIC:
 		// The decoder applies irot/imir itself with AutoRotate; EXIF
 		// orientation must not be applied on top of it.

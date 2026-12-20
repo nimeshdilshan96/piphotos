@@ -8,7 +8,11 @@ Open a tile to browse the current filtered list over a dimmed, blurred gray back
 | Jump to a neighbor | Choose a thumbnail in the bottom strip |
 | Toggle enlargement | Click or tap the main image |
 | Close | Escape, browser Back or the empty backdrop |
-| Reach download and close controls | Tab through the dialog |
+| Reach download, favorite, trash and close controls | Tab through the dialog |
+| Toggle favorite | `f` key or the Favorite button (`#v-fav`) |
+| Move to Trash | Move to trash button (`#v-delete`) |
+
+When `PIPHOTOS_TAGS=true`, the viewer displays clean read-only tag pills at the bottom (`#v-tags`) for photos that have tags and hides the row when none are present.
 
 The strip shows up to ten items and shifts near either end of the list. The current item uses full opacity and 1.08× scale without a selection border. Closing returns focus to the originating tile when available.
 

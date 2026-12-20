@@ -2,8 +2,10 @@
 
 ## December 2026
 
-| Pull request | Changes on main |
+| Release / PR | Changes on main |
 | --- | --- |
+| `v1.1.0` | Added Favorites (bottom-left `17 px` hover heart, filled white when favorited, top-nav filter, viewer `f` toggle, backed by SQLite `annotations`), top hover gradient, compact `19 px` multi-select checkmarks (`Shift+click` range, `Escape` clear, isolated tile stacking context behind the sticky date bar), single blue 1-click Delete icon button on the right edge of the sticky date bar, safe `<photos>/.trash/` soft-delete storage with upright HEIC preview support, and the **Settings → Trash** dialog (restore, permanent delete, empty with confirmation). |
+| `v1.0.0` | Completed Milestones 4–5 (opt-in SigLIP 2 INT8 tagging with 114 labels and read-only viewer pills, read-only SHA-256 duplicate review, opt-in YuNet + SFace People with centroid clustering, nightly consolidation, `-recluster-people`, `0.85` quality / `0.06` size / `minPhotos=3` filtering), interactive Pi installer (`deploy/install.sh`), `deploy/piphotos.env.example`, `PIPHOTOS_INITIAL_BACKFILL`, `deploy/install_test.sh`, and automated ARM64/ARMv7 GitHub Releases (`.github/workflows/release.yml`). |
 | [#8](https://github.com/nimeshdilshan96/piphotos/pull/8) | Clustered places by country, softened routes and replaced the floating tooltip with regular 13 px labels. Added the idle 2×2 photo preview. |
 | [#7](https://github.com/nimeshdilshan96/piphotos/pull/7) | Upgraded boundaries and added conservative nearest-land matching. The [production comparison](specs/library-processing/08-production-results.md) found 583 additional matches. |
 | [#6](https://github.com/nimeshdilshan96/piphotos/pull/6) | Connected the animated graph and search to real SQLite place results behind the map sharing setting. Added cursor tracking and idle glances for Pip. |

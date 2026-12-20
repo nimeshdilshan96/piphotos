@@ -864,3 +864,55 @@ func TestFavoritesAPI(t *testing.T) {
 		t.Fatalf("GET /api/favorites after unset = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestTrashAPI(t *testing.T) {
+	e := newEnv(t)
+	e.put("a.jpg", jpg(t))
+	e.scan()
+	p := e.lib.All()[0]
+
+	// Trash photo via API.
+	if rec := e.do(httptest.NewRequest("POST", "/api/photos/trash", strings.NewReader(`{"ids":["`+p.ID+`"]}`))); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"trashed":1`) {
+		t.Fatalf("POST trash = %d %s", rec.Code, rec.Body.String())
+	}
+	// Trash list contains 1 item with thumb URL.
+	rec := e.get("/api/trash")
+	if rec.Code != 200 {
+		t.Fatalf("GET /api/trash = %d %s", rec.Code, rec.Body.String())
+	}
+	var listed struct {
+		Items []struct {
+			ID    string `json:"id"`
+			Thumb string `json:"thumb"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed.Items) != 1 {
+		t.Fatalf("unexpected trash list: %s err=%v", rec.Body.String(), err)
+	}
+	item := listed.Items[0]
+
+	// Trash preview returns JPEG.
+	trec := e.get(item.Thumb)
+	if trec.Code != 200 || trec.Header().Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(trec.Body.Bytes(), []byte{0xFF, 0xD8}) {
+		t.Fatalf("GET trash thumb = %d ct=%s", trec.Code, trec.Header().Get("Content-Type"))
+	}
+
+	// Restore brings photo back.
+	if rrec := e.do(httptest.NewRequest("POST", "/api/trash/"+item.ID+"/restore", nil)); rrec.Code != 200 || !strings.Contains(rrec.Body.String(), `"restored":true`) {
+		t.Fatalf("POST restore = %d %s", rrec.Code, rrec.Body.String())
+	}
+	if len(e.lib.All()) != 1 {
+		t.Fatalf("expected 1 active photo after restore, got %d", len(e.lib.All()))
+	}
+
+	// Trash again, then delete permanently via DELETE /api/trash/{id}.
+	if rec := e.do(httptest.NewRequest("POST", "/api/photos/trash", strings.NewReader(`{"ids":["`+p.ID+`"]}`))); rec.Code != 200 {
+		t.Fatalf("second trash = %d", rec.Code)
+	}
+	if drec := e.do(httptest.NewRequest("DELETE", "/api/trash/"+item.ID, nil)); drec.Code != 200 || !strings.Contains(drec.Body.String(), `"deleted":true`) {
+		t.Fatalf("DELETE trash item = %d %s", drec.Code, drec.Body.String())
+	}
+	if erec := e.do(httptest.NewRequest("POST", "/api/trash/empty", nil)); erec.Code != 200 {
+		t.Fatalf("POST empty trash = %d %s", erec.Code, erec.Body.String())
+	}
+}

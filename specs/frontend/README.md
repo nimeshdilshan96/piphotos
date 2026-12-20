@@ -9,7 +9,7 @@ The Go binary embeds [HTML](../../internal/web/static/index.html), [CSS](../../i
 | [Location map](03-location-map.md) | Graph, labels, interaction and the idle photo |
 | [Pip](04-pip-companion.md) | Pointer tracking, idle animation and motion preferences |
 
-Photos, Maps and Settings have working controls. Favorites, Videos and People are placeholders. Settings includes grid density and aggregate worker progress. Access to the gallery also grants access to original downloads. Keep the service on a trusted network.
+Photos, Favorites, Maps, People (opt-in via `PIPHOTOS_PEOPLE=true`), and Settings have working controls. Videos remains a placeholder. Settings includes grid density, Trash, Duplicates (opt-in via `PIPHOTOS_DUPLICATES=true`), and aggregate worker progress. Access to the gallery also grants access to original downloads, favorites, and Trash. Keep the service on a trusted network.
 
 ## Release checks
 

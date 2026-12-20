@@ -83,6 +83,8 @@
   const personNames=new Map()
   let favoritesData={state:'disabled',photos:[]},favoritesAlbum,favoritesRequest=0,favoritesChecked=0,favoritesOnly=false
   const favoriteIds=new Set()
+  const selectedIds=new Set()
+  let lastSelectedIndex=-1
   let dupState='unknown',dupData={state:'disabled',groups:[]},dupAlbum,dupRequest=0
   function refreshAtlas(changed) {
     if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
@@ -186,7 +188,81 @@
       btn.setAttribute('aria-label', fav ? 'Remove from favorites' : 'Add to favorites');
     }
     viewer.refreshFavorite?.();
+    syncSelectionUI();
   }
+
+  function syncSelectionUI() {
+    const count = selectedIds.size;
+    gallery.classList.toggle('selecting', count > 0);
+    for (const [id, t] of state.tiles) {
+      const sel = selectedIds.has(id);
+      t.classList.toggle('selected', sel);
+      const btn = t.querySelector('.tile-select');
+      if (btn) {
+        btn.setAttribute('aria-pressed', sel ? 'true' : 'false');
+        btn.setAttribute('aria-label', sel ? 'Deselect photo' : 'Select photo');
+      }
+    }
+    const delBtn = $('select-delete');
+    if (!delBtn) return;
+    delBtn.hidden = count === 0;
+    delBtn.setAttribute('aria-label', 'Move ' + count + (count === 1 ? ' photo' : ' photos') + ' to Trash');
+    const countEl = $('select-count');
+    if (countEl) countEl.textContent = String(count);
+  }
+
+  function toggleSelect(photoId, index, shiftKey) {
+    if (!photoId) return;
+    if (shiftKey && lastSelectedIndex >= 0 && index >= 0) {
+      const lo = Math.min(lastSelectedIndex, index);
+      const hi = Math.max(lastSelectedIndex, index);
+      for (let i = lo; i <= hi; i++) {
+        if (state.photos[i]) selectedIds.add(state.photos[i].id);
+      }
+    } else {
+      if (selectedIds.has(photoId)) selectedIds.delete(photoId);
+      else selectedIds.add(photoId);
+    }
+    lastSelectedIndex = selectedIds.size === 0 ? -1 : index;
+    syncSelectionUI();
+  }
+
+  async function trashPhotoIDs(ids) {
+    if (!ids.length) return false;
+    try {
+      const res = await fetch('/api/photos/trash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Could not move photos to Trash');
+      }
+      selectedIds.clear();
+      lastSelectedIndex = -1;
+      syncSelectionUI();
+      await refresh();
+      refreshTrashCount();
+      return true;
+    } catch (err) {
+      alert(err.message || 'Could not move photos to Trash');
+      return false;
+    }
+  }
+
+  $('select-delete')?.addEventListener('click', () => {
+    if (!selectedIds.size) return;
+    trashPhotoIDs([...selectedIds]);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('viewer')?.hidden && selectedIds.size > 0) {
+      selectedIds.clear();
+      lastSelectedIndex = -1;
+      syncSelectionUI();
+    }
+  });
 
   function refreshFavorites(changed) {
     if (!changed && Date.now() - favoritesChecked < REFRESH_MS - 1000) return;
@@ -457,6 +533,7 @@
     processingRequest?.abort();
     if (document.hidden || !preferences.matches(':popover-open')) return;
     refreshDuplicates(true);
+    refreshTrashCount();
     const request = processingRequest = new AbortController();
     fetch('/api/processing/status', { cache: 'no-store', signal: request.signal })
       .then((res) => { if (!res.ok) throw new Error('Status unavailable'); return res.json(); })
@@ -657,7 +734,7 @@ follow()
     const row=Math.max(0,Math.floor((y+1)/stride))
     const max=document.documentElement.scrollHeight-innerHeight
     const i=max>0&&scrollY>=max-1?state.photos.length-1:Math.min(state.photos.length-1,row*Number(columns.value))
-    $('products').textContent=grid.children[i].dataset.date
+    $('products-date').textContent=grid.children[i].dataset.date
     $('products').style.setProperty('--position',100*scrollY/Math.max(1,max)+'%')
   }
   window.addEventListener('scroll',track,{passive:true})
@@ -678,11 +755,14 @@ follow()
     })
     const seen=new Set(state.photos.map(p=>p.id))
     for(const id of state.tiles.keys())if(!seen.has(id))state.tiles.delete(id)
+    for(const id of [...selectedIds])if(!seen.has(id))selectedIds.delete(id)
+    if(!selectedIds.size)lastSelectedIndex=-1
     while(grid.children.length>cards.length)grid.lastElementChild.remove()
     if(grid.parentNode!==gallery)gallery.replaceChildren(grid)
+    syncSelectionUI()
     updateAtlas(cards,mapData)
     if(!cards.length){
-      $('products').textContent=''
+      $('products-date').textContent=''
       if(favoritesOnly&&!query){
         showMessage('No favorite photos yet','Click the heart on any photo to add it to Favorites.')
         return
@@ -710,6 +790,15 @@ follow()
       const ov = el('span', 'pending-overlay');
       ov.append(icon('loader', 'spinner'));
       t.append(ov);
+      const selBtn = el('button', 'tile-select');
+      selBtn.type = 'button';
+      selBtn.append(icon('check'));
+      selBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleSelect(t.dataset.id, Number(t.dataset.index), e.shiftKey);
+      });
+      t.append(selBtn);
       const favBtn = el('button', 'tile-fav');
       favBtn.type = 'button';
       favBtn.append(icon('heart'));
@@ -721,7 +810,13 @@ follow()
       });
       t.append(favBtn);
       t.addEventListener('click', (e) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        if (e.metaKey || e.ctrlKey || e.button !== 0) return;
+        if (selectedIds.size > 0) {
+          e.preventDefault();
+          toggleSelect(t.dataset.id, Number(t.dataset.index), e.shiftKey);
+          return;
+        }
+        if (e.shiftKey) return;
         e.preventDefault();
         viewer.open(Number(t.dataset.index), t);
       });
@@ -732,6 +827,13 @@ follow()
     t.dataset.id = p.id;
     const d = parseTaken(p.taken);
     t.setAttribute('aria-label', 'Open ' + p.name + ', ' + fmtDate.format(d));
+    const sel = selectedIds.has(p.id);
+    t.classList.toggle('selected', sel);
+    const selBtn = t.querySelector('.tile-select');
+    if (selBtn) {
+      selBtn.setAttribute('aria-pressed', sel ? 'true' : 'false');
+      selBtn.setAttribute('aria-label', sel ? 'Deselect photo' : 'Select photo');
+    }
     const favBtn = t.querySelector('.tile-fav');
     if (favBtn) {
       const fav = favoriteIds.has(p.id);
@@ -986,6 +1088,12 @@ follow()
     $('v-fav')?.addEventListener('click', () => {
       if (currentPhoto) toggleFavorite(currentPhoto);
     });
+    $('v-delete')?.addEventListener('click', async () => {
+      if (!currentPhoto) return;
+      const id = currentPhoto.id;
+      const ok = await trashPhotoIDs([id]);
+      if (ok) close();
+    });
     $('v-close').addEventListener('click', () => close());
     window.addEventListener('popstate', () => close(true));
 
@@ -1011,6 +1119,116 @@ follow()
     }, { passive: true });
 
     return { open, close, refresh, refreshTags: refreshTagsView, refreshFavorite: refreshFavoriteView };
+  })();
+
+  // ---------- Trash ----------
+
+  let trashData = { items: [] };
+  async function refreshTrashCount() {
+    try {
+      const data = await getJSON('/api/trash');
+      trashData = data || { items: [] };
+      const btn = $('trash-btn');
+      if (btn) {
+        const n = (trashData.items || []).length;
+        btn.textContent = n ? 'Trash (' + n.toLocaleString() + ')' : 'Trash';
+      }
+      const emptyBtn = $('trash-empty');
+      if (emptyBtn) emptyBtn.hidden = (trashData.items || []).length === 0;
+    } catch { /* keep last count */ }
+  }
+
+  (() => {
+    const dialog = $('trash-dialog');
+    const btn = $('trash-btn');
+    const list = $('trash-list');
+    const emptyBtn = $('trash-empty');
+    const closeBtn = $('trash-close');
+    if (!dialog || !btn || !list) return;
+
+    function render() {
+      const items = trashData.items || [];
+      if (emptyBtn) emptyBtn.hidden = items.length === 0;
+      if (!items.length) {
+        list.replaceChildren(el('p', 'dup-empty', 'Trash is empty.'));
+        return;
+      }
+      const grid = el('div', 'trash-grid');
+      for (const it of items) {
+        const card = el('div', 'trash-card');
+        const im = el('img');
+        im.alt = '';
+        im.loading = 'lazy';
+        im.src = it.thumb;
+        const actions = el('div', 'trash-actions');
+        const restoreBtn = el('button', null, 'Restore');
+        restoreBtn.type = 'button';
+        restoreBtn.addEventListener('click', async () => {
+          restoreBtn.disabled = true;
+          try {
+            const res = await fetch('/api/trash/' + encodeURIComponent(it.id) + '/restore', { method: 'POST' });
+            if (!res.ok) throw new Error('Restore failed');
+            await Promise.all([refresh(), refreshTrashCount()]);
+            render();
+          } catch (err) {
+            alert(err.message || 'Could not restore photo');
+            restoreBtn.disabled = false;
+          }
+        });
+        const delBtn = el('button', 'trash-del', 'Delete');
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', async () => {
+          if (!confirm('Permanently delete "' + it.name + '"? This cannot be undone.')) return;
+          delBtn.disabled = true;
+          try {
+            const res = await fetch('/api/trash/' + encodeURIComponent(it.id), { method: 'DELETE' });
+            if (!res.ok) throw new Error('Delete failed');
+            await refreshTrashCount();
+            render();
+          } catch (err) {
+            alert(err.message || 'Could not delete photo');
+            delBtn.disabled = false;
+          }
+        });
+        actions.append(restoreBtn, delBtn);
+        card.append(
+          im,
+          el('span', 'dup-card-name', it.name),
+          el('span', 'dup-card-meta', it.album + ' · ' + fmtSize(it.size)),
+          actions,
+        );
+        grid.append(card);
+      }
+      list.replaceChildren(grid);
+    }
+
+    btn.addEventListener('click', async () => {
+      preferences.hidePopover?.();
+      list.replaceChildren(el('p', 'dup-empty', 'Loading Trash…'));
+      dialog.showModal();
+      await refreshTrashCount();
+      render();
+    });
+    emptyBtn?.addEventListener('click', async () => {
+      const n = (trashData.items || []).length;
+      if (!n) return;
+      if (!confirm('Permanently delete all ' + n + (n === 1 ? ' item' : ' items') + ' in Trash? This cannot be undone.')) return;
+      emptyBtn.disabled = true;
+      try {
+        const res = await fetch('/api/trash/empty', { method: 'POST' });
+        if (!res.ok) throw new Error('Could not empty Trash');
+        await refreshTrashCount();
+        render();
+      } catch (err) {
+        alert(err.message || 'Could not empty Trash');
+      } finally {
+        emptyBtn.disabled = false;
+      }
+    });
+    closeBtn?.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
   })();
 
   // ---------- Duplicates (read-only) ----------

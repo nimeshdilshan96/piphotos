@@ -4,7 +4,17 @@
 
 **Scroll.** The title, search and Pip dock as the heading reaches the top on desktop. Narrow layouts use a menu. On phones the controls dock as soon as scrolling begins and the header map stays hidden. The sticky date tracks the visible row and the highlighted divider segment follows scroll progress.
 
-**Search.** The browser filters the active album by a case-insensitive substring in the album, filename, timestamp, displayed date, format or available place label. Rotating examples change the placeholder only. Names refer to filenames. Face and object search are unavailable. Clearing the query restores the album.
+**Search.** The browser filters the active album by a case-insensitive substring in the album, filename, timestamp, displayed date, format, available place label, suggested/accepted tags (when `PIPHOTOS_TAGS=true`), or named people (when `PIPHOTOS_PEOPLE=true`). Rotating examples change the placeholder only. Names refer to filenames. Clearing the query restores the album.
+
+## Favorites
+
+When durable processing is enabled, each tile shows a subtle white-outlined heart (`17 px`, `1.5` stroke width) in the bottom-left corner on hover or focus. Clicking it toggles favorite status immediately without opening the viewer; favorited tiles keep the filled white heart visible. Favorites are stored in the SQLite `annotations` table (`origin='favorite'`, `decision='accepted'`), excluded from tag pills, protected during backups and restores, and filtered via the top-nav **Favorites** tab.
+
+## Selection and Trash
+
+Hovering a tile shows a subtle top dark gradient and a compact circular checkmark (`19 px`) in the top-left corner. Tiles isolate their stacking context (`isolation: isolate`) so overlays stay cleanly behind the sticky date bar (`#products`, `z-index: 3`). Clicking a checkmark enters selection mode (further tile clicks toggle selection, `Shift+click` selects a range, and `Escape` clears selection).
+
+When one or more photos are selected, a single blue Trash icon button (`#2a92fe`) with the selected count appears on the right edge of the sticky date bar aligned with the photo grid. Clicking it moves the selected photos in one click to a hidden `<photos>/.trash/` folder ignored by library scans. **Settings → Trash (`Trash (N)`)** opens a dialog with upright previews (including HEIC), **Restore** (non-clobbering rename back into the original album folder), permanent **Delete**, and **Empty Trash** (both permanent actions ask for confirmation).
 
 ## Keeping the scroll position
 
