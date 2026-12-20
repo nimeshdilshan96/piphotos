@@ -16,6 +16,12 @@ Hovering a tile shows a subtle top dark gradient and a compact circular checkmar
 
 When one or more photos are selected, a single blue Trash icon button (`#2a92fe`) with the selected count appears on the right edge of the sticky date bar aligned with the photo grid. Clicking it moves the selected photos in one click to a hidden `<photos>/.trash/` folder ignored by library scans. **Settings → Trash (`Trash (N)`)** opens a dialog with upright previews (including HEIC), **Restore** (non-clobbering rename back into the original album folder), permanent **Delete**, and **Empty Trash** (both permanent actions ask for confirmation).
 
+Database state stays in sync with Trash actions:
+
+- **Move to Trash** (`POST /api/photos/trash`) moves the original into `<photos>/.trash/` and immediately sets `missing_at` on the SQLite `photos` row (`MarkTrashed`), hiding the photo right away from Favorites, Tags, Maps, and People while preserving its metadata, favorites, tags, and face links in case it is restored.
+- **Restore** (`POST /api/trash/{id}/restore`) moves the file back into its original album folder (non-clobbering rename); the library index clears `missing_at` so all previously saved metadata, favorites, tags, and people links return automatically.
+- **Permanent Delete** (`DELETE /api/trash/{id}`) and **Empty Trash** (`POST /api/trash/empty`) remove the file(s) from disk and immediately purge their SQLite records (`DeletePhotos`): deleting `photos` (cascading via `ON DELETE CASCADE` to `photo_metadata`, `photo_places`, `duplicates`, `annotations`, `jobs`, `faces`, and `face_rejections`), deleting `observations`, removing any `people` rows left with zero faces, and updating `people.cover_face` on surviving people whose cover face was deleted.
+
 ## Keeping the scroll position
 
 The server normally scans every five minutes. The browser refreshes the gallery every minute, or every three seconds while thumbnails are pending. These are independent schedules. The scroll fix in PR #2 keeps existing tiles mounted on unchanged refreshes and updates thumbnail readiness in place. The renderer reuses tiles by photo ID when reconciling the visible list. An old map response cannot replace a newer album selection.
