@@ -1759,9 +1759,10 @@ function drawBackdrop(){
  }
 }
 function project(p){
+ const zf=zoom*flyZoom
  const x=p.x-(left+right)/2,y=p.y-(top+bottom)/2,z=p.z*Math.cos(yaw)-x*Math.sin(yaw)
- p.u=w/2+scaleX*zoom*(x*Math.cos(yaw)+p.z*Math.sin(yaw))
- p.v=h/2+scale*zoom*(y*Math.cos(tilt)-z*Math.sin(tilt))
+ p.u=w/2+scaleX*zf*(x*Math.cos(yaw)+p.z*Math.sin(yaw))
+ p.v=h/2+scale*zf*(y*Math.cos(tilt)-z*Math.sin(tilt))
 }
 // Animate independently of the orbit so a hovered or selected dot still pulses.
 const pulse=document.createElement('span')
@@ -1771,31 +1772,46 @@ pulse.hidden=true
 canvas.after(pulse)
 let cycle=0,elapsed=0
 let panX=0,panY=0
+let flyT=1.7,flyFromX=0,flyFromY=0,flyZoom=1,flyFromPoint=null
+const easeInOut=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2
 function draw(dt=0){
  ctx.clearRect(0,0,w,h)
- all.forEach(project)
  const compact=!dialog.matches(":modal")
+ if(compact&&points.length&&!hover&&!drag&&flyT<1.7){
+  flyT=still.matches?1.7:Math.min(1.7,flyT+dt/2.0)
+  flyZoom=1
+ }else if(!compact||flyT>=1.7){
+  flyZoom=1
+ }
+ all.forEach(project)
  const focus=compact?(hover?.list?.[0]||hover||points[cycle]):selected
  if(compact&&points.length){
   const target=points[cycle]
   const smooth=still.matches?1:1-Math.exp(-4.2*dt)
   if(!hover&&!drag){
-   panX+=((w/2-target.u)*.62+w*.15-panX)*smooth
-   panY+=((h/2-target.v)*.85-panY)*smooth
+   const destX=(w/2-target.u)*.62+w*.15
+   const destY=(h/2-target.v)*.85
+   if(flyT<1){
+    const e=easeInOut(flyT)
+    panX=flyFromX+(destX-flyFromX)*e
+    panY=flyFromY+(destY-flyFromY)*e
+   }else{
+    panX+=(destX-panX)*smooth
+    panY+=(destY-panY)*smooth
+   }
   }
   for(const p of all){p.u+=panX;p.v+=panY}
  }
  if(compact) drawBackdrop()
  else for(const p of dust){project(p);ctx.fillStyle=p.ink;ctx.fillRect(p.u,p.v,1.3,1.3)}
  const visible=p=>p&&p.u>9&&p.u<w-9&&p.v>9&&p.v<h-9
- pulse.hidden=!visible(focus)
+ pulse.hidden=!visible(focus)||(compact&&flyT<.92)
  if(!pulse.hidden)pulse.style.transform='translate3d('+focus.u+'px,'+focus.v+'px,0)'
  for(const [a,b] of links){
- const bright=a===hover||b===hover||b===focus||a===focus?.group||b===focus?.group
  ctx.strokeStyle='#2A92FE'
  const international=crossCountry(a,b)
- ctx.globalAlpha=bright?.85:international?.16:.34
- ctx.lineWidth=bright?1.45:.95
+ ctx.globalAlpha=international?.16:.34
+ ctx.lineWidth=.95
  ctx.beginPath()
  ctx.moveTo(a.u,a.v)
  if(international){
@@ -1805,6 +1821,34 @@ function draw(dt=0){
   ctx.quadraticCurveTo((a.u+b.u)/2-dy*bend,(a.v+b.v)/2+dx*bend,b.u,b.v)
  }else ctx.lineTo(b.u,b.v)
  ctx.stroke()
+ }
+ if(compact&&flyT<1.7&&flyFromPoint&&focus&&flyFromPoint!==focus){
+  const a=flyFromPoint,b=focus
+  const dx=b.u-a.u,dy=b.v-a.v
+  const bend=(a.x<b.x?-1:1)*Math.min(.26,h*.28/Math.max(1,Math.hypot(dx,dy)))
+  const cx=(a.u+b.u)/2-dy*bend,cy=(a.v+b.v)/2+dx*bend
+  const e=easeInOut(Math.min(1,flyT))
+  const alpha=flyT<=1?1:Math.pow(Math.max(0,1-(flyT-1)/.7),1.5)
+  const pt=s=>{const k=1-s;return [k*k*a.u+2*k*s*cx+s*s*b.u,k*k*a.v+2*k*s*cy+s*s*b.v]}
+  ctx.save()
+  ctx.strokeStyle='#2A92FE'
+  ctx.globalAlpha=alpha
+  ctx.lineWidth=2.2
+  ctx.shadowColor='#2A92FE'
+  ctx.shadowBlur=8
+  ctx.beginPath()
+  ctx.moveTo(a.u,a.v)
+  for(let i=1;i<=24;i++){const [px,py]=pt(e*i/24);ctx.lineTo(px,py)}
+  ctx.stroke()
+  if(flyT<1){
+   const [tx,ty]=pt(e)
+   ctx.fillStyle='#2A92FE'
+   ctx.beginPath();ctx.arc(tx,ty,4.2,0,Math.PI*2);ctx.fill()
+   ctx.shadowBlur=0
+   ctx.fillStyle='#ffffff'
+   ctx.beginPath();ctx.arc(tx,ty,1.8,0,Math.PI*2);ctx.fill()
+  }
+  ctx.restore()
  }
  ctx.globalAlpha=1
  for(const p of all){
@@ -1846,7 +1890,7 @@ function resize(){
   backdrop.width=bw*d;backdrop.height=bh*d;dots.setTransform(d,0,0,d,0,0)
  }
  canvas.width=w*d;canvas.height=h*d;ctx.setTransform(d,0,0,d,0,0)
- scale=dialog.matches(':modal')?Math.min((w-100)/(right-left),(h-220)/(bottom-top)):1.52*Math.min((w-32)/(right-left),(h-38)/(bottom-top))
+ scale=dialog.matches(':modal')?Math.min((w-100)/(right-left),(h-220)/(bottom-top)):2.55*Math.min((w-32)/(right-left),(h-38)/(bottom-top))
  scaleX=dialog.matches(':modal')?scale:Math.max(scale,w*.46)
  draw()
 }
@@ -1884,19 +1928,19 @@ canvas.onkeydown=e=>{
  if(!points.length)return
  if(e.key==='+'||e.key==='=')magnify(1.15)
  if(e.key==='-')magnify(.87)
- if(!dialog.matches(':modal')&&['ArrowRight','ArrowLeft'].includes(e.key)){cycle=(cycle+(e.key==='ArrowLeft'?-1:1)+points.length)%points.length;elapsed=0;hover=null;draw();return}
+ if(!dialog.matches(':modal')&&['ArrowRight','ArrowLeft'].includes(e.key)){flyFromPoint=points[cycle]||null;flyFromX=panX;flyFromY=panY;flyT=still.matches?1.7:0;cycle=(cycle+(e.key==='ArrowLeft'?-1:1)+points.length)%points.length;elapsed=0;hover=null;draw();return}
  if(e.key==='ArrowRight'||e.key==='ArrowLeft')choose(points[(points.indexOf(selected)+(e.key==='ArrowLeft'?-1:1)+points.length)%points.length])
 }
 
 $('#restore').onclick=()=>{yaw=tilt=0;zoom=1;hover=null;choose(null)}
 function collapse(){
  if(dialog.matches(':modal')){dialog.close();dialog.open=true}
- $('#leave').textContent='Expand';yaw=tilt=phase=0;zoom=1;hover=null;autoplay()
+ $('#leave').textContent='Expand';yaw=tilt=phase=0;zoom=1;flyT=1.7;flyZoom=1;flyFromPoint=null;hover=null;autoplay()
  resize()
 }
 $('#leave').onclick=()=>{
  if(dialog.matches(':modal'))return collapse()
- dialog.close();dialog.showModal();autoplay();yaw=tilt=0;zoom=1;$('#leave').textContent='Close ×';resize();canvas.focus()
+ dialog.close();dialog.showModal();autoplay();yaw=tilt=0;zoom=1;flyT=1.7;flyZoom=1;flyFromPoint=null;$('#leave').textContent='Close ×';resize();canvas.focus()
 }
 dialog.oncancel=e=>{e.preventDefault();collapse()}
 let inView=false,frame=0,previous=0,phase=0,hold=0
@@ -1908,6 +1952,7 @@ function orbit(t){
  if(drag||hover||t<hold)return
  elapsed+=dt
  if(points.length&&elapsed>=7){
+  flyFromPoint=points[cycle]||null;flyFromX=panX;flyFromY=panY;flyT=still.matches?1.7:0
   cycle=(cycle+1)%points.length;elapsed=0
   if(previewPoint)showSpotlight()
  }
