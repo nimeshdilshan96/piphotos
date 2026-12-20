@@ -387,6 +387,14 @@ func (l *Library) Get(id string) (*Photo, error) {
 	return p, nil
 }
 
+// PhotoByPath returns the indexed photo for a slash-separated relative path.
+func (l *Library) PhotoByPath(rel string) (*Photo, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	p, ok := l.byPath[rel]
+	return p, ok
+}
+
 // Albums lists albums sorted by name, with Unsorted last.
 func (l *Library) Albums() []Album {
 	l.mu.RLock()

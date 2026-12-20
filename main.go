@@ -18,6 +18,7 @@ import (
 	"piphotos/internal/api"
 	"piphotos/internal/library"
 	"piphotos/internal/processing"
+	"piphotos/internal/storage"
 	"piphotos/internal/thumbs"
 	"piphotos/internal/web"
 )
@@ -51,8 +52,9 @@ func main() {
 		addr         = flag.String("addr", envOr("PIPHOTOS_ADDR", ":8080"), "listen address (env PIPHOTOS_ADDR)")
 		maxUploadMB  = flag.Int("max-upload-mb", envInt("PIPHOTOS_MAX_UPLOAD_MB", 50), "per-file upload limit in MB (env PIPHOTOS_MAX_UPLOAD_MB)")
 		workers      = flag.Int("workers", envInt("PIPHOTOS_WORKERS", 1), "concurrent thumbnail jobs; keep at 1 on a 1 GB Pi (env PIPHOTOS_WORKERS)")
-		backupStamp  = flag.String("backup-stamp", envOr("PIPHOTOS_BACKUP_STAMP", ""), "optional file whose mtime is the last backup time, shown in the header (env PIPHOTOS_BACKUP_STAMP)")
-		pregen       = flag.Bool("pregen", envOr("PIPHOTOS_PREGEN", "true") == "true", "pre-generate small thumbnails in the background (env PIPHOTOS_PREGEN)")
+		backupStamp     = flag.String("backup-stamp", envOr("PIPHOTOS_BACKUP_STAMP", ""), "optional file whose mtime is the last backup time, shown in the header (env PIPHOTOS_BACKUP_STAMP)")
+		storageRoot     = flag.String("storage-root", envOr("PIPHOTOS_STORAGE_ROOT", ""), "optional root directory for the Files drive browser (defaults to photos dir; env PIPHOTOS_STORAGE_ROOT)")
+		pregen          = flag.Bool("pregen", envOr("PIPHOTOS_PREGEN", "true") == "true", "pre-generate small thumbnails in the background (env PIPHOTOS_PREGEN)")
 		restoreState    = flag.String("restore-state", "", "restore a verified SQLite state snapshot into PIPHOTOS_STATE and exit")
 		reclusterPeople = flag.Bool("recluster-people", false, "re-cluster unnamed suggested faces using centroid matching and exit")
 	)
@@ -101,12 +103,12 @@ func main() {
 		return
 	}
 
-	if err := run(*photosDir, *cacheDir, *addr, int64(*maxUploadMB)<<20, *workers, *backupStamp, *pregen); err != nil {
+	if err := run(*photosDir, *cacheDir, *addr, int64(*maxUploadMB)<<20, *workers, *backupStamp, *storageRoot, *pregen); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupStamp string, pregen bool) error {
+func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupStamp, storageRoot string, pregen bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -161,6 +163,18 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 		BackupStamp:      backupStamp,
 		ProcessingStatus: processingStatus,
 		Web:              web.FS,
+	}
+	browseRoot := storageRoot
+	if browseRoot == "" {
+		browseRoot = lib.Root()
+	}
+	if sc, err := storage.New(browseRoot, lib.Root()); err == nil {
+		srv.Storage = sc
+	} else {
+		log.Printf("storage: invalid PIPHOTOS_STORAGE_ROOT %q (%v); falling back to photos dir", browseRoot, err)
+		if fallback, ferr := storage.New(lib.Root(), lib.Root()); ferr == nil {
+			srv.Storage = fallback
+		}
 	}
 	if jobs != nil {
 		srv.Favorites = jobs.Favorites

@@ -22,6 +22,16 @@ Database state stays in sync with Trash actions:
 - **Restore** (`POST /api/trash/{id}/restore`) moves the file back into its original album folder (non-clobbering rename); the library index clears `missing_at` so all previously saved metadata, favorites, tags, and people links return automatically.
 - **Permanent Delete** (`DELETE /api/trash/{id}`) and **Empty Trash** (`POST /api/trash/empty`) remove the file(s) from disk and immediately purge their SQLite records (`DeletePhotos`): deleting `photos` (cascading via `ON DELETE CASCADE` to `photo_metadata`, `photo_places`, `duplicates`, `annotations`, `jobs`, `faces`, and `face_rejections`), deleting `observations`, removing any `people` rows left with zero faces, and updating `people.cover_face` on surviving people whose cover face was deleted.
 
+## Files (Drive browser)
+
+The **Files** navigation tab opens a read-only **Drive & Files** dialog rooted at `PIPHOTOS_STORAGE_ROOT` (flag `-storage-root`; defaults to `PIPHOTOS_DIR`). It queries `GET /api/storage` (cached for 30 s, `?refresh=1` to rescan) and `GET /api/storage/dir?path=...` to display:
+
+- A top **storage summary bar** with disk capacity, used/free space, and proportional segments for readable top-level folders, root files, restricted/system space, and free space.
+- An interactive **folder treemap** with click-to-drill-down and clickable path breadcrumbs.
+- An **expandable folder tree** (inline size bars and locked badges for unreadable directories) paired with a live **contents pane** showing subfolders and files largest-first (with thumbnails and click-to-open-viewer for indexed library photos, plus **Open in Photos ↗** for album folders).
+
+Symlinks are skipped and directory listing enforces strict relative path validation so browsing cannot escape the configured root.
+
 ## Keeping the scroll position
 
 The server normally scans every five minutes. The browser refreshes the gallery every minute, or every three seconds while thumbnails are pending. These are independent schedules. The scroll fix in PR #2 keeps existing tiles mounted on unchanged refreshes and updates thumbnail readiness in place. The renderer reuses tiles by photo ID when reconciling the visible list. An old map response cannot replace a newer album selection.

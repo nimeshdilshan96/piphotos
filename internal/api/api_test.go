@@ -20,6 +20,7 @@ import (
 
 	"piphotos/internal/library"
 	"piphotos/internal/processing"
+	"piphotos/internal/storage"
 	"piphotos/internal/testutil"
 	"piphotos/internal/thumbs"
 )
@@ -930,5 +931,60 @@ func TestTrashAPI(t *testing.T) {
 	}
 	if erec := e.do(httptest.NewRequest("POST", "/api/trash/empty", nil)); erec.Code != 200 {
 		t.Fatalf("POST empty trash = %d %s", erec.Code, erec.Body.String())
+	}
+}
+
+func TestStorageEndpoints(t *testing.T) {
+	e := newEnv(t)
+	driveRoot := filepath.Dir(e.root)
+	// Put a test photo in e.root so PhotoByPath attaches photoId/thumb.
+	e.put("album1/pic.jpg", jpg(t))
+	e.scan()
+	p := e.lib.All()[0]
+	relPhotosDir, err := filepath.Rel(driveRoot, e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := storage.New(driveRoot, e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Storage = sc
+
+	// Tree returns root with disk info.
+	rec := e.get("/api/storage?refresh=1")
+	if rec.Code != 200 {
+		t.Fatalf("GET /api/storage = %d %s", rec.Code, rec.Body.String())
+	}
+	var tr storage.Tree
+	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
+		t.Fatalf("decode tree: %v", err)
+	}
+	if tr.Disk.TotalBytes == 0 || tr.Root == nil {
+		t.Fatalf("unexpected tree: %+v", tr)
+	}
+
+	// Dir listing attaches photoId and thumb.
+	drec := e.get("/api/storage/dir?path=" + url.QueryEscape(relPhotosDir+"/album1"))
+	if drec.Code != 200 {
+		t.Fatalf("GET /api/storage/dir = %d %s", drec.Code, drec.Body.String())
+	}
+	var listing storage.DirListing
+	if err := json.Unmarshal(drec.Body.Bytes(), &listing); err != nil {
+		t.Fatalf("decode listing: %v", err)
+	}
+	if listing.AlbumKey != "album1" || len(listing.Entries) != 1 {
+		t.Fatalf("unexpected listing: %+v", listing)
+	}
+	if listing.Entries[0].PhotoID != p.ID || listing.Entries[0].Thumb != "/api/photos/"+p.ID+"/thumb" {
+		t.Fatalf("expected photo link on entry, got %+v", listing.Entries[0])
+	}
+
+	// Traversal rejected.
+	if bad := e.get("/api/storage/dir?path=../etc"); bad.Code != 400 {
+		t.Fatalf("traversal status = %d, want 400", bad.Code)
+	}
+	if missing := e.get("/api/storage/dir?path=does-not-exist-xyz"); missing.Code != 404 {
+		t.Fatalf("missing status = %d, want 404", missing.Code)
 	}
 }

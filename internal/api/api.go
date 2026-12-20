@@ -21,6 +21,7 @@ import (
 
 	"piphotos/internal/library"
 	"piphotos/internal/processing"
+	"piphotos/internal/storage"
 	"piphotos/internal/thumbs"
 )
 
@@ -54,6 +55,7 @@ type Server struct {
 	SetFavorite      func(context.Context, *library.Photo, bool) (bool, error)
 	OnTrash          func(context.Context, []string) error
 	OnPurgeTrash     func(context.Context, []string) error
+	Storage          *storage.Scanner
 	// Web is the embedded front end, served at /.
 	Web fs.FS
 	// Now is replaceable in tests; it decides the Uploads/YYYY/MM folder.
@@ -95,6 +97,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/trash/{id}/restore", s.trashRestore)
 	mux.HandleFunc("DELETE /api/trash/{id}", s.trashPurge)
 	mux.HandleFunc("POST /api/trash/empty", s.trashEmpty)
+	mux.HandleFunc("GET /api/storage", s.storageTree)
+	mux.HandleFunc("GET /api/storage/dir", s.storageDir)
 	mux.HandleFunc("GET /api/photos/{id}/thumb", s.thumb(thumbs.Small))
 	mux.HandleFunc("GET /api/photos/{id}/large", s.thumb(thumbs.Large))
 	mux.HandleFunc("GET /api/photos/{id}/original", s.original)
@@ -909,4 +913,56 @@ func (s *Server) faceCrop(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_ = jpeg.Encode(w, dst, &jpeg.Options{Quality: 85})
+}
+
+func (s *Server) storageTree(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.Storage == nil {
+		writeError(w, http.StatusNotFound, "storage view unavailable")
+		return
+	}
+	force := r.URL.Query().Get("refresh") == "1"
+	tree, err := s.Storage.Tree(force)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "storage scan failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, tree)
+}
+
+func (s *Server) storageDir(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.Storage == nil {
+		writeError(w, http.StatusNotFound, "storage view unavailable")
+		return
+	}
+	limit := 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = n
+	}
+	lookup := func(rel string) (string, bool) {
+		p, ok := s.Lib.PhotoByPath(rel)
+		if !ok {
+			return "", false
+		}
+		return p.ID, true
+	}
+	listing, err := s.Storage.ListDir(r.URL.Query().Get("path"), limit, lookup)
+	switch {
+	case errors.Is(err, storage.ErrBadPath):
+		writeError(w, http.StatusBadRequest, "invalid path")
+	case errors.Is(err, storage.ErrNotFound):
+		writeError(w, http.StatusNotFound, "directory not found")
+	case errors.Is(err, storage.ErrPermission):
+		writeError(w, http.StatusForbidden, "permission denied")
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "could not read directory")
+	default:
+		writeJSON(w, http.StatusOK, listing)
+	}
 }
