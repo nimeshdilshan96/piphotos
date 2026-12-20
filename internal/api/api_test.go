@@ -53,7 +53,9 @@ func newEnv(t *testing.T) *env {
 		MaxUpload: 1 << 20,
 		Web: fstest.MapFS{
 			"index.html": {Data: []byte("<!doctype html><title>PiPhotos</title>")},
+			"files.html": {Data: []byte("<!doctype html><title>PiPhotos Files</title>")},
 			"app.js":     {Data: []byte("//js")},
+			"files.js":   {Data: []byte("//filesjs")},
 			"style.css":  {Data: []byte("/*css*/")},
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 14, 9, 42, 0, 0, time.Local) },
@@ -986,5 +988,8 @@ func TestStorageEndpoints(t *testing.T) {
 	}
 	if missing := e.get("/api/storage/dir?path=does-not-exist-xyz"); missing.Code != 404 {
 		t.Fatalf("missing status = %d, want 404", missing.Code)
+	}
+	if fpage := e.get("/files"); fpage.Code != 200 || !strings.Contains(fpage.Body.String(), "PiPhotos Files") {
+		t.Fatalf("GET /files = %d %s", fpage.Code, fpage.Body.String())
 	}
 }

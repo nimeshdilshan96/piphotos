@@ -281,6 +281,12 @@
       if (data.state === 'ready') {
         navLink.removeAttribute('aria-disabled');
         gallery.dataset.favorites = 'ready';
+        if (pendingFavoritesHash) {
+          pendingFavoritesHash = false;
+          favoritesOnly = true;
+          updateNavCurrent();
+          history.replaceState(null, '', location.pathname);
+        }
       } else {
         navLink.setAttribute('aria-disabled', 'true');
         delete gallery.dataset.favorites;
@@ -416,6 +422,13 @@
       }
       state.loaded = true;
       viewer.refresh();
+      if (pendingPhotoId) {
+        const pid = pendingPhotoId;
+        pendingPhotoId = '';
+        history.replaceState(null, '', location.pathname);
+        let idx = state.photos.findIndex((item) => item.id === pid);
+        if (idx >= 0) viewer.open(idx, state.tiles.get(pid));
+      }
     } catch (err) {
       if (err.status === 404 && state.album !== ALL) {
         selectAlbum(ALL);
@@ -1233,6 +1246,7 @@ follow()
   })();
 
 
+
   // ---------- Duplicates (read-only) ----------
 
   (() => {
@@ -1296,6 +1310,7 @@ follow()
       if (e.target === dialog) dialog.close();
     });
   })();
+
 
 
   // ---------- People (opt-in via PIPHOTOS_PEOPLE=true) ----------
@@ -1517,417 +1532,6 @@ follow()
     });
   })();
 
-  // ---------- Drive & Files (read-only) ----------
-
-  (() => {
-    const dialog = $('files-dialog');
-    const navLink = $('files-nav');
-    const rootBadge = $('files-root');
-    const refreshBtn = $('files-refresh');
-    const closeBtn = $('files-close');
-    const summaryBox = $('files-summary');
-    const barBox = $('files-bar');
-    const mapBox = $('files-treemap');
-    const treeBox = $('files-tree');
-    const contentsBox = $('files-contents');
-    if (!dialog || !navLink) return;
-
-    const COLORS = ['#2a92fe', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4', '#ec4899', '#6366f1', '#14b8a6', '#f97316'];
-    const SLATE = '#64748b';
-    let treeData = null;
-    let currentPath = '';
-    let expanded = new Set(['']);
-    let dirReq = 0;
-    const nodeByPath = new Map();
-    const parentByPath = new Map();
-
-    function indexTree(node, parentPath) {
-      nodeByPath.set(node.path, node);
-      if (parentPath != null) parentByPath.set(node.path, parentPath);
-      for (const c of node.children || []) indexTree(c, node.path);
-    }
-
-    function expandAncestors(p) {
-      let cur = parentByPath.get(p);
-      while (cur != null) {
-        expanded.add(cur);
-        cur = parentByPath.get(cur);
-      }
-    }
-
-    function colorFor(name, idx) {
-      if (name === 'photos') return '#2a92fe';
-      return COLORS[idx % COLORS.length];
-    }
-
-    function renderSummary() {
-      if (!treeData) {
-        summaryBox.replaceChildren(el('p', 'fdir-note', 'Loading drive usage…'));
-        return;
-      }
-      const disk = treeData.disk || { totalBytes: 0, usedBytes: 0, freeBytes: 0 };
-      const root = treeData.root;
-      const topDirs = (root?.children || []).filter((c) => c.size > 0);
-      const total = disk.totalBytes || Math.max(1, root?.size || 0);
-      const scannedBytes = root?.size || 0;
-      const otherBytes = disk.usedBytes > scannedBytes ? disk.usedBytes - scannedBytes : 0;
-
-      const meta = el('div', 'files-disk-meta');
-      const pct = total > 0 ? Math.round((disk.usedBytes / total) * 100) : 0;
-      meta.append(
-        el('strong', null, fmtSize(disk.usedBytes) + ' used of ' + fmtSize(total) + ' (' + pct + '%)'),
-        el('span', null, fmtSize(disk.freeBytes) + ' free · ' + (root?.files || 0).toLocaleString() + ' readable files'),
-      );
-
-      const bar = el('div', 'files-disk-bar');
-      bar.setAttribute('role', 'img');
-      bar.setAttribute('aria-label', 'Disk usage breakdown');
-      const legend = el('div', 'files-legend');
-
-      const addSeg = (label, bytes, color, cls) => {
-        if (bytes <= 0) return;
-        const widthPct = Math.max(0.4, (bytes / total) * 100);
-        const seg = el('div', 'files-disk-seg' + (cls ? ' ' + cls : ''));
-        seg.style.width = widthPct + '%';
-        if (color) seg.style.background = color;
-        seg.title = label + ': ' + fmtSize(bytes);
-        bar.append(seg);
-
-        const item = el('span', 'files-legend-item');
-        const dot = el('span', 'files-dot');
-        dot.style.background = color || (cls === 'free' ? '#ececea' : '#c5cbd3');
-        item.append(dot, document.createTextNode(label + ' · ' + fmtSize(bytes)));
-        legend.append(item);
-      };
-
-      topDirs.slice(0, 6).forEach((c, i) => addSeg(c.name, c.size, colorFor(c.name, i)));
-      const restTop = topDirs.slice(6).reduce((s, c) => s + c.size, 0);
-      if (restTop > 0) addSeg('Other folders', restTop, '#94a3b8');
-      if (root?.directSize > 0) addSeg('Root files', root.directSize, SLATE);
-      if (otherBytes > 0) addSeg('System / restricted', otherBytes, null, 'other');
-      addSeg('Free', disk.freeBytes, null, 'free');
-
-      summaryBox.replaceChildren(meta, bar, legend);
-    }
-
-    function openAlbumInGallery(albumKey) {
-      dialog.close();
-      placeReturn = null;
-      search.value = '';
-      if (favoritesOnly) {
-        favoritesOnly = false;
-        updateNavCurrent();
-      }
-      if (albumKey && albumKey !== state.album) selectAlbum(albumKey);
-      else renderGallery();
-      $('products')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-
-    function renderBar(node) {
-      if (!node) { barBox.hidden = true; return; }
-      barBox.hidden = false;
-      const crumbs = el('nav', 'files-crumbs');
-      crumbs.setAttribute('aria-label', 'Folder path');
-      const parts = node.path ? node.path.split('/') : [];
-
-      const mkCrumb = (label, targetPath, isCurrent) => {
-        const b = el('button', 'files-crumb', label);
-        b.type = 'button';
-        if (isCurrent) b.setAttribute('aria-current', 'location');
-        else b.addEventListener('click', () => selectPath(targetPath));
-        return b;
-      };
-
-      crumbs.append(mkCrumb(treeData.rootName || 'Drive', '', parts.length === 0));
-      let acc = '';
-      parts.forEach((seg, i) => {
-        acc = acc ? acc + '/' + seg : seg;
-        const target = acc;
-        crumbs.append(el('span', 'files-crumb-sep', '/'));
-        crumbs.append(mkCrumb(seg, target, i === parts.length - 1));
-      });
-
-      const right = el('div', 'files-bar-right');
-      const summaryText = node.unreadable
-        ? 'Restricted permissions'
-        : node.files.toLocaleString() + (node.files === 1 ? ' file' : ' files') + ' · ' + fmtSize(node.size);
-      right.append(el('span', null, summaryText));
-      if (node.albumKey) {
-        const btn = el('button', 'files-open-album', 'Open in Photos ↗');
-        btn.type = 'button';
-        btn.addEventListener('click', () => openAlbumInGallery(node.albumKey));
-        right.append(btn);
-      }
-
-      barBox.replaceChildren(crumbs, right);
-    }
-
-    function splitTreemap(items, x, y, w, h, out) {
-      if (!items.length || w <= 0 || h <= 0) return;
-      if (items.length === 1) {
-        out.push({ item: items[0], x, y, w, h });
-        return;
-      }
-      const total = items.reduce((s, it) => s + it.size, 0);
-      if (total <= 0) return;
-      let half = 0;
-      let split = 0;
-      for (let i = 0; i < items.length - 1; i++) {
-        half += items[i].size;
-        split = i + 1;
-        if (half >= total / 2) break;
-      }
-      const a = items.slice(0, split);
-      const b = items.slice(split);
-      const ratio = half / total;
-      if (w >= h) {
-        const aw = w * ratio;
-        splitTreemap(a, x, y, aw, h, out);
-        splitTreemap(b, x + aw, y, w - aw, h, out);
-      } else {
-        const ah = h * ratio;
-        splitTreemap(a, x, y, w, ah, out);
-        splitTreemap(b, x, y + ah, w, h - ah, out);
-      }
-    }
-
-    function renderTreemap(node) {
-      if (!node) { mapBox.replaceChildren(); return; }
-      if (node.unreadable) {
-        mapBox.replaceChildren(el('div', 'files-treemap-empty', 'Permission denied — the piphotos service account cannot read this folder.'));
-        return;
-      }
-      const items = [];
-      (node.children || []).forEach((c, i) => {
-        if (c.size > 0) items.push({ label: c.name, path: c.path, size: c.size, files: c.files, color: colorFor(c.name, i), isDir: true });
-      });
-      if (node.directSize > 0) {
-        items.push({ label: items.length ? 'Files here' : (node.name + ' (files)'), path: node.path, size: node.directSize, files: node.directFiles, color: SLATE, isDir: false });
-      }
-      items.sort((a, b) => b.size - a.size);
-      if (!items.length) {
-        mapBox.replaceChildren(el('div', 'files-treemap-empty', 'This folder is empty (or contains only restricted/zero-byte items).'));
-        return;
-      }
-
-      const w = mapBox.clientWidth || 600;
-      const h = mapBox.clientHeight || 208;
-      const rects = [];
-      splitTreemap(items, 0, 0, w, h, rects);
-      const frag = document.createDocumentFragment();
-      for (const r of rects) {
-        const pctX = (r.x / w) * 100;
-        const pctY = (r.y / h) * 100;
-        const pctW = (r.w / w) * 100;
-        const pctH = (r.h / h) * 100;
-        const btn = el('button', 'files-block' + (r.isDir ? '' : ' static'));
-        btn.type = 'button';
-        btn.style.left = pctX + '%';
-        btn.style.top = pctY + '%';
-        btn.style.width = pctW + '%';
-        btn.style.height = pctH + '%';
-        const inner = el('div', 'files-block-inner');
-        inner.style.background = r.color;
-        if (r.w >= 46 && r.h >= 28) inner.append(el('span', 'files-block-name', r.label));
-        if (r.w >= 64 && r.h >= 46) inner.append(el('span', 'files-block-size', fmtSize(r.size)));
-        btn.title = r.label + ' · ' + fmtSize(r.size) + ' (' + r.files.toLocaleString() + (r.files === 1 ? ' file' : ' files') + ')';
-        btn.append(inner);
-        if (r.isDir) btn.addEventListener('click', () => selectPath(r.path));
-        else btn.disabled = true;
-        frag.append(btn);
-      }
-      mapBox.replaceChildren(frag);
-    }
-
-    function renderTreeNode(node, depth, maxSiblingSize, out) {
-      const hasChildren = (node.children || []).length > 0;
-      const isOpen = expanded.has(node.path);
-      const row = el('div', 'ftree-row' + (node.path === currentPath ? ' active' : ''));
-      row.setAttribute('role', 'treeitem');
-      row.setAttribute('aria-selected', node.path === currentPath ? 'true' : 'false');
-      if (hasChildren) row.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-      row.style.setProperty('--depth', String(depth));
-
-      const toggle = el('button', 'ftree-toggle' + (hasChildren ? '' : ' spacer'), isOpen ? '▾' : '▸');
-      toggle.type = 'button';
-      toggle.tabIndex = hasChildren ? 0 : -1;
-      toggle.setAttribute('aria-label', isOpen ? 'Collapse ' + node.name : 'Expand ' + node.name);
-      toggle.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (expanded.has(node.path)) expanded.delete(node.path);
-        else expanded.add(node.path);
-        renderTree();
-      });
-
-      const ico = icon(node.unreadable ? 'lock' : 'folder', 'ftree-icon');
-      const name = el('span', 'ftree-name', node.name);
-      row.append(toggle, ico, name);
-
-      if (node.unreadable) {
-        row.append(el('span', 'ftree-lock', 'locked'));
-      } else {
-        if (depth > 0 && maxSiblingSize > 0) {
-          const meter = el('span', 'ftree-meter');
-          const fill = el('span', 'ftree-meter-fill');
-          fill.style.width = Math.max(node.size > 0 ? 4 : 0, Math.round((node.size / maxSiblingSize) * 100)) + '%';
-          meter.append(fill);
-          row.append(meter);
-        }
-        row.append(el('span', 'ftree-size', fmtSize(node.size)));
-      }
-      row.addEventListener('click', () => selectPath(node.path));
-      out.push(row);
-
-      if (hasChildren && isOpen) {
-        const sibMax = Math.max(1, ...node.children.map((c) => c.size));
-        for (const c of node.children) renderTreeNode(c, depth + 1, sibMax, out);
-      }
-    }
-
-    function renderTree() {
-      if (!treeData?.root) { treeBox.replaceChildren(); return; }
-      const out = [];
-      renderTreeNode(treeData.root, 0, Math.max(1, treeData.root.size), out);
-      treeBox.replaceChildren(...out);
-    }
-
-    function openPhotoById(id, albumKey) {
-      let idx = state.photos.findIndex((item) => item.id === id);
-      if (idx >= 0) {
-        dialog.close();
-        viewer.open(idx, state.tiles.get(id));
-        return;
-      }
-      if (state.source.some((item) => item.id === id)) {
-        dialog.close();
-        placeReturn = null;
-        search.value = '';
-        if (favoritesOnly) { favoritesOnly = false; updateNavCurrent(); }
-        renderGallery();
-        idx = state.photos.findIndex((item) => item.id === id);
-        if (idx >= 0) viewer.open(idx, state.tiles.get(id));
-        return;
-      }
-      openAlbumInGallery(albumKey || ALL);
-    }
-
-    async function loadDir(p) {
-      const req = ++dirReq;
-      contentsBox.replaceChildren(el('p', 'fdir-note', 'Loading…'));
-      let data;
-      try {
-        data = await getJSON('/api/storage/dir?path=' + encodeURIComponent(p));
-      } catch (err) {
-        if (req !== dirReq) return;
-        const msg = err.status === 403
-          ? 'Permission denied — this directory is restricted on the Pi.'
-          : 'Could not load directory contents.';
-        contentsBox.replaceChildren(el('p', 'fdir-note', msg));
-        return;
-      }
-      if (req !== dirReq) return;
-      const entries = data.entries || [];
-      if (!entries.length) {
-        contentsBox.replaceChildren(el('p', 'fdir-note', 'No items in this folder.'));
-        return;
-      }
-      const frag = document.createDocumentFragment();
-      for (const ent of entries) {
-        if (ent.isDir) {
-          const b = el('button', 'fdir-row');
-          b.type = 'button';
-          b.append(icon(ent.unreadable ? 'lock' : 'folder', 'fdir-icon'), el('span', 'fdir-name', ent.name));
-          if (ent.unreadable) {
-            b.append(el('span', 'fdir-badge', 'Restricted'));
-          } else {
-            const dn = nodeByPath.get(ent.path);
-            if (dn) b.append(el('span', 'fdir-meta', fmtSize(dn.size)));
-          }
-          b.addEventListener('click', () => selectPath(ent.path));
-          frag.append(b);
-          continue;
-        }
-        const row = ent.photoId ? el('button', 'fdir-row') : el('div', 'fdir-row');
-        if (ent.photoId) {
-          row.type = 'button';
-          const im = el('img', 'fdir-thumb');
-          im.alt = '';
-          im.loading = 'lazy';
-          im.src = ent.thumb;
-          row.append(im);
-          row.addEventListener('click', () => openPhotoById(ent.photoId, data.albumKey));
-        } else {
-          row.append(icon('file', 'fdir-icon'));
-        }
-        row.append(el('span', 'fdir-name', ent.name), el('span', 'fdir-meta', fmtSize(ent.size)));
-        frag.append(row);
-      }
-      if (data.truncated) {
-        frag.append(el('p', 'fdir-note', 'Showing top 200 largest files out of ' + data.totalFiles.toLocaleString() + '.'));
-      }
-      contentsBox.replaceChildren(frag);
-    }
-
-    function selectPath(p) {
-      currentPath = nodeByPath.has(p) ? p : '';
-      expandAncestors(currentPath);
-      const node = nodeByPath.get(currentPath);
-      renderBar(node);
-      renderTreemap(node);
-      renderTree();
-      loadDir(currentPath);
-    }
-
-    async function loadTree(force) {
-      refreshBtn.disabled = true;
-      if (!treeData) {
-        summaryBox.replaceChildren(el('p', 'fdir-note', 'Scanning drive…'));
-        mapBox.replaceChildren(el('div', 'files-treemap-empty', 'Scanning drive…'));
-        treeBox.replaceChildren();
-        contentsBox.replaceChildren();
-      }
-      try {
-        const url = force ? '/api/storage?refresh=1' : '/api/storage';
-        const data = await getJSON(url);
-        treeData = data;
-        nodeByPath.clear();
-        parentByPath.clear();
-        if (data.root) indexTree(data.root, null);
-        rootBadge.textContent = data.rootName || '';
-        rootBadge.hidden = !data.rootName;
-        renderSummary();
-        selectPath(currentPath);
-      } catch {
-        summaryBox.replaceChildren(el('p', 'fdir-note', 'Drive view is unavailable.'));
-        mapBox.replaceChildren(el('div', 'files-treemap-empty', 'Could not scan storage.'));
-      } finally {
-        refreshBtn.disabled = false;
-      }
-    }
-
-    function openFiles() {
-      nav.classList.remove('open');
-      if (!dialog.open) dialog.showModal();
-      loadTree(false);
-    }
-
-    navLink.addEventListener('click', (e) => {
-      e.preventDefault();
-      openFiles();
-    });
-    refreshBtn?.addEventListener('click', () => loadTree(true));
-    closeBtn?.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
-    });
-    new ResizeObserver(() => {
-      if (dialog.open && treeData) renderTreemap(nodeByPath.get(currentPath));
-    }).observe(mapBox);
-
-    if (location.hash === '#files') {
-      requestAnimationFrame(openFiles);
-    }
-  })();
 
   // ---------- Upload ----------
 
@@ -2413,11 +2017,31 @@ return update
 
   // ---------- Start ----------
 
+  let pendingPhotoId = /^#photo=(.+)$/.exec(location.hash)?.[1] ? decodeURIComponent(/^#photo=(.+)$/.exec(location.hash)[1]) : '';
+  let pendingFavoritesHash = location.hash === '#favorites';
+
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   window.addEventListener('hashchange', () => {
     const a = readAlbumFromHash();
     if (a && a !== state.album) selectAlbum(a);
+    const pm = /^#photo=(.+)$/.exec(location.hash);
+    if (pm) {
+      const pid = decodeURIComponent(pm[1]);
+      const idx = state.photos.findIndex((item) => item.id === pid);
+      if (idx >= 0) {
+        history.replaceState(null, '', location.pathname);
+        viewer.open(idx, state.tiles.get(pid));
+      }
+    }
   });
+
+  if (location.hash === '#atlas') {
+    history.replaceState(null, '', location.pathname);
+    requestAnimationFrame(() => $('leave')?.click());
+  } else if (location.hash === '#settings') {
+    history.replaceState(null, '', location.pathname);
+    requestAnimationFrame(() => $('preferences')?.showPopover?.());
+  }
 
   refresh();
   loadStatus();

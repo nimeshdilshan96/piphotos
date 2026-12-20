@@ -24,11 +24,10 @@ Database state stays in sync with Trash actions:
 
 ## Files (Drive browser)
 
-The **Files** navigation tab opens a read-only **Drive & Files** dialog rooted at `PIPHOTOS_STORAGE_ROOT` (flag `-storage-root`; defaults to `PIPHOTOS_DIR`). It queries `GET /api/storage` (cached for 30 s, `?refresh=1` to rescan) and `GET /api/storage/dir?path=...` to display:
+The **Files** navigation tab opens a dedicated read-only page at `/files` ([files.html](../../internal/web/static/files.html), [files.js](../../internal/web/static/files.js)) rooted at `PIPHOTOS_STORAGE_ROOT` (flag `-storage-root`; defaults to `PIPHOTOS_DIR`). It queries `GET /api/storage` (cached for 30 s, `?refresh=1` to rescan) and `GET /api/storage/dir?path=...` to display:
 
-- A top **storage summary bar** with disk capacity, used/free space, and proportional segments for readable top-level folders, root files, restricted/system space, and free space.
-- An interactive **folder treemap** with click-to-drill-down and clickable path breadcrumbs.
-- An **expandable folder tree** (inline size bars and locked badges for unreadable directories) paired with a live **contents pane** showing subfolders and files largest-first (with thumbnails and click-to-open-viewer for indexed library photos, plus **Open in Photos ↗** for album folders).
+- A compact **available space** summary at the top showing free, used, and total capacity with a single slim progress bar.
+- A **connector-line file structure tree** in monospace with soft folder/file icons, subtle right-aligned sizes, and lock notes for unreadable directories. Expanding a folder lazily loads its files inline (showing `… and N more files` if truncated at 200). Indexed library photos link directly to `/#photo=...` and album folders include a `↗` link back to Photos.
 
 Symlinks are skipped and directory listing enforces strict relative path validation so browsing cannot escape the configured root.
 
