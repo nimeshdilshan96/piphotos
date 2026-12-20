@@ -28,9 +28,6 @@ import (
 // thumbWait bounds how long a ?wait=1 thumbnail request is held open.
 const thumbWait = 10 * time.Second
 
-// AllAlbum is the album key that lists every photo.
-const AllAlbum = "_all"
-
 // Server holds the handler dependencies.
 type Server struct {
 	Lib       *library.Library
@@ -86,8 +83,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/people/{id}", s.updatePerson)
 	mux.HandleFunc("POST /api/faces/{id}", s.updateFace)
 	mux.HandleFunc("GET /api/faces/{id}/crop", s.faceCrop)
-	mux.HandleFunc("GET /api/albums", s.albums)
-	mux.HandleFunc("GET /api/albums/{album}", s.album)
+	mux.HandleFunc("GET /api/photos", s.photos)
 	mux.HandleFunc("GET /api/photos/{id}/tags", s.photoTags)
 	mux.HandleFunc("POST /api/photos/{id}/tags", s.updatePhotoTag)
 	mux.HandleFunc("POST /api/photos/{id}/favorite", s.setFavorite)
@@ -123,13 +119,6 @@ func noCache(h http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		h.ServeHTTP(w, r)
 	})
-}
-
-type albumJSON struct {
-	Key   string `json:"key"`
-	Name  string `json:"name"`
-	Count int    `json:"count"`
-	Cover string `json:"cover,omitempty"`
 }
 
 type photoJSON struct {
@@ -193,38 +182,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) albums(w http.ResponseWriter, r *http.Request) {
-	all := s.Lib.All()
-	out := []albumJSON{{Key: AllAlbum, Name: "All photos", Count: len(all)}}
-	if len(all) > 0 {
-		out[0].Cover = all[0].ID
-	}
-	for _, a := range s.Lib.Albums() {
-		out = append(out, albumJSON{Key: a.Name, Name: a.Name, Count: a.Count, Cover: a.Cover})
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) album(w http.ResponseWriter, r *http.Request) {
-	key := r.PathValue("album")
-	var list []*library.Photo
-	if key == AllAlbum {
-		list = s.Lib.All()
-	} else {
-		var ok bool
-		if list, ok = s.Lib.Photos(key); !ok {
-			writeError(w, http.StatusNotFound, "album not found")
-			return
-		}
-	}
+func (s *Server) photos(w http.ResponseWriter, r *http.Request) {
+	list := s.Lib.All()
 	photos := make([]photoJSON, len(list))
 	for i, p := range list {
 		photos[i] = s.photoJSON(p)
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Album  string      `json:"album"`
 		Photos []photoJSON `json:"photos"`
-	}{key, photos})
+	}{photos})
 }
 
 // photo looks up the {id} path value, writing 400/404 on failure.
@@ -340,18 +306,7 @@ func (s *Server) locationMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	key := q.Get("album")
-	var list []*library.Photo
-	if key == "" || key == AllAlbum {
-		list = s.Lib.All()
-	} else {
-		var ok bool
-		list, ok = s.Lib.Photos(key)
-		if !ok {
-			writeError(w, http.StatusNotFound, "album not found")
-			return
-		}
-	}
+	list := s.Lib.All()
 	fromStr, toStr := q.Get("from"), q.Get("to")
 	var fromTime, toTime time.Time
 	var err error
@@ -392,29 +347,13 @@ func (s *Server) locationMap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, data)
 }
 
-func (s *Server) albumList(w http.ResponseWriter, key string) ([]*library.Photo, bool) {
-	if key == "" || key == AllAlbum {
-		return s.Lib.All(), true
-	}
-	list, ok := s.Lib.Photos(key)
-	if !ok {
-		writeError(w, http.StatusNotFound, "album not found")
-		return nil, false
-	}
-	return list, true
-}
-
 func (s *Server) tags(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s.Tags == nil {
 		writeJSON(w, http.StatusOK, processing.TagsData{State: "disabled", Tags: []processing.TagSummary{}})
 		return
 	}
-	list, ok := s.albumList(w, r.URL.Query().Get("album"))
-	if !ok {
-		return
-	}
-	data, err := s.Tags(r.Context(), list)
+	data, err := s.Tags(r.Context(), s.Lib.All())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "tags unavailable")
 		return
@@ -496,11 +435,7 @@ func (s *Server) favorites(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, processing.FavoritesData{State: "disabled", Photos: []string{}})
 		return
 	}
-	list, ok := s.albumList(w, r.URL.Query().Get("album"))
-	if !ok {
-		return
-	}
-	data, err := s.Favorites(r.Context(), list)
+	data, err := s.Favorites(r.Context(), s.Lib.All())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "favorites unavailable")
 		return
@@ -705,11 +640,7 @@ func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, processing.DuplicatesData{State: "disabled", Groups: []processing.DuplicateGroup{}})
 		return
 	}
-	list, ok := s.albumList(w, r.URL.Query().Get("album"))
-	if !ok {
-		return
-	}
-	data, err := s.Duplicates(r.Context(), list)
+	data, err := s.Duplicates(r.Context(), s.Lib.All())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "duplicates unavailable")
 		return
@@ -723,11 +654,7 @@ func (s *Server) people(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, processing.PeopleData{State: "disabled", People: []processing.PersonSummary{}})
 		return
 	}
-	list, ok := s.albumList(w, r.URL.Query().Get("album"))
-	if !ok {
-		return
-	}
-	data, err := s.People(r.Context(), list)
+	data, err := s.People(r.Context(), s.Lib.All())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "people unavailable")
 		return
@@ -746,11 +673,7 @@ func (s *Server) personDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid person id")
 		return
 	}
-	list, ok := s.albumList(w, r.URL.Query().Get("album"))
-	if !ok {
-		return
-	}
-	detail, err := s.Person(r.Context(), id, list)
+	detail, err := s.Person(r.Context(), id, s.Lib.All())
 	switch {
 	case errors.Is(err, processing.ErrPersonNotFound):
 		writeError(w, http.StatusNotFound, "person not found")

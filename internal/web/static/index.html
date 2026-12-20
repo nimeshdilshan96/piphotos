@@ -25,7 +25,7 @@
 
 <div id="app">
   <header><nav><a href="#products">Photos</a><a id="favorites-nav" href="#favorites" aria-disabled="true">Favorites</a><a href="#atlas">Maps</a><a aria-disabled="true">Videos</a><a id="people-nav" href="#people" aria-disabled="true">People</a><a id="files-nav" href="/files">Files</a><button id="settings" popovertarget="preferences">Settings</button></nav><aside><button aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></aside></header>
-<div id="library" popover><div id="albums"></div></div><div id="preferences" popover><div class="library-tools"><button popovertarget="library">Albums</button><label class="upload-btn">
+<div id="preferences" popover><div class="library-tools"><label class="upload-btn">
         <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
         <span class="upload-text">Upload</span>
         <input id="file-input" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif">

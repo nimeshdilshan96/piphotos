@@ -48,7 +48,7 @@
 
   let treeData = null;
   const expanded = new Set(['']);
-  const dirCache = new Map(); // path -> { files, totalFiles, truncated, albumKey }
+  const dirCache = new Map(); // path -> { files, totalFiles, truncated }
   const loadingDirs = new Set();
 
   function renderSpace() {
@@ -88,7 +88,6 @@
         files,
         totalFiles: data.totalFiles || files.length,
         truncated: !!data.truncated,
-        albumKey: data.albumKey || '',
       });
     } catch {
       dirCache.set(p, { files: [], totalFiles: 0, truncated: false, error: true });
@@ -132,14 +131,6 @@
       btn.disabled = true;
     }
     row.append(btn);
-
-    if (node.albumKey) {
-      const a = el('a', 'ftree-jump', '↗');
-      a.href = node.albumKey === '_all' ? '/' : '/#album=' + encodeURIComponent(node.albumKey);
-      a.title = 'Open in Photos';
-      a.setAttribute('aria-label', 'Open ' + node.name + ' in Photos');
-      row.append(a);
-    }
     if (!node.unreadable) {
       row.append(el('span', 'ftree-size', fmtSize(node.size)));
     }

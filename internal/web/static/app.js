@@ -2,7 +2,6 @@
 (() => {
   'use strict';
 
-  const ALL = '_all';
   const POLL_PENDING_MS = 3000;  // while any thumbnail is still being made
   const REFRESH_MS = 60000;      // pick up photos copied in over SSH
   const LARGE_RETRY_MS = 500;
@@ -27,8 +26,6 @@
   };
 
   const state = {
-    albums: [],
-    album: readAlbumFromHash() || ALL,
     photos: [], source: [],
     tiles: new Map(), // photo id -> tile element, reused across refreshes
     pollTimer: 0,
@@ -65,42 +62,26 @@
     return res.json();
   }
 
-  function readAlbumFromHash() {
-    const m = /^#album=(.+)$/.exec(location.hash);
-    return m ? decodeURIComponent(m[1]) : null;
-  }
-
-  async function loadAlbums() {
-    state.albums = await getJSON('/api/albums');
-    if (!state.albums.some((a) => a.key === state.album)) state.album = ALL;
-    renderAlbums();
-  }
-
-  let mapData={state:'loading'},mapAlbum,mapRequest=0,mapChecked=0
+  let mapData={state:'loading'},mapRequest=0,mapChecked=0
   const placeNames=new Map()
-  let tagsData={state:'disabled',tags:[]},tagsAlbum,tagsRequest=0,tagsChecked=0
+  let tagsData={state:'disabled',tags:[]},tagsRequest=0,tagsChecked=0
   const photoTags=new Map()
-  let peopleData={state:'disabled',people:[]},peopleAlbum,peopleRequest=0,peopleChecked=0
+  let peopleData={state:'disabled',people:[]},peopleRequest=0,peopleChecked=0
   const personNames=new Map()
-  let favoritesData={state:'disabled',photos:[]},favoritesAlbum,favoritesRequest=0,favoritesChecked=0,favoritesOnly=false
+  let favoritesData={state:'disabled',photos:[]},favoritesRequest=0,favoritesChecked=0,favoritesOnly=false
   const favoriteIds=new Set()
   const selectedIds=new Set()
   let lastSelectedIndex=-1
-  let dupState='unknown',dupData={state:'disabled',groups:[]},dupAlbum,dupRequest=0
+  let dupState='unknown',dupData={state:'disabled',groups:[]},dupRequest=0
   function refreshAtlas(changed) {
     if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
     mapChecked=Date.now()
-    const album=state.album,request=++mapRequest
-    if(mapAlbum!==album){
-      mapAlbum=album
-      mapData={state:'loading'}
-      placeNames.clear()
-    }
+    const request=++mapRequest
     async function load(){
       let data
-      try { data=await getJSON('/api/map?album='+encodeURIComponent(album)) }
+      try { data=await getJSON('/api/map') }
       catch { data={state:'unavailable'} }
-      if(request!==mapRequest||album!==state.album)return
+      if(request!==mapRequest)return
       if(JSON.stringify(data)===JSON.stringify(mapData))return
       mapData=data
       placeNames.clear()
@@ -114,16 +95,12 @@
   function refreshTags(changed) {
     if(!changed&&Date.now()-tagsChecked<REFRESH_MS-1000)return
     tagsChecked=Date.now()
-    const album=state.album,request=++tagsRequest
-    if(tagsAlbum!==album){
-      tagsAlbum=album
-      photoTags.clear()
-    }
+    const request=++tagsRequest
     async function load(){
       let data
-      try { data=await getJSON('/api/tags?album='+encodeURIComponent(album)) }
+      try { data=await getJSON('/api/tags') }
       catch { data={state:'unavailable',tags:[]} }
-      if(request!==tagsRequest||album!==state.album)return
+      if(request!==tagsRequest)return
       const prevState=tagsData.state
       const same=JSON.stringify(data)===JSON.stringify(tagsData)
       tagsData=data
@@ -146,16 +123,12 @@
   function refreshPeople(changed) {
     if(!changed&&Date.now()-peopleChecked<REFRESH_MS-1000)return
     peopleChecked=Date.now()
-    const album=state.album,request=++peopleRequest
-    if(peopleAlbum!==album){
-      peopleAlbum=album
-      personNames.clear()
-    }
+    const request=++peopleRequest
     async function load(){
       let data
-      try { data=await getJSON('/api/people?album='+encodeURIComponent(album)) }
+      try { data=await getJSON('/api/people') }
       catch { data={state:'unavailable',people:[]} }
-      if(request!==peopleRequest||album!==state.album)return
+      if(request!==peopleRequest)return
       const navLink=$('people-nav')
       if(data.state==='ready'){
         navLink.removeAttribute('aria-disabled')
@@ -268,15 +241,12 @@
   function refreshFavorites(changed) {
     if (!changed && Date.now() - favoritesChecked < REFRESH_MS - 1000) return;
     favoritesChecked = Date.now();
-    const album = state.album, request = ++favoritesRequest;
-    if (favoritesAlbum !== album) {
-      favoritesAlbum = album;
-    }
+    const request = ++favoritesRequest;
     async function load() {
       let data;
-      try { data = await getJSON('/api/favorites?album=' + encodeURIComponent(album)); }
+      try { data = await getJSON('/api/favorites'); }
       catch { data = { state: 'unavailable', photos: [] }; }
-      if (request !== favoritesRequest || album !== state.album) return;
+      if (request !== favoritesRequest) return;
       const navLink = $('favorites-nav');
       if (data.state === 'ready') {
         navLink.removeAttribute('aria-disabled');
@@ -364,17 +334,15 @@
 
   async function refreshDuplicates(force) {
     if(dupState==='disabled')return
-    const album=state.album
-    if(!force&&dupAlbum===album&&dupState!=='unknown')return
-    dupAlbum=album
+    if(!force&&dupState!=='unknown')return
     const request=++dupRequest
     try {
-      const data=await getJSON('/api/duplicates?album='+encodeURIComponent(album))
-      if(request!==dupRequest||album!==state.album)return
+      const data=await getJSON('/api/duplicates')
+      if(request!==dupRequest)return
       dupData=data||{state:'unavailable',groups:[]}
       dupState=dupData.state||'unavailable'
     } catch {
-      if(request!==dupRequest||album!==state.album)return
+      if(request!==dupRequest)return
       dupData={state:'unavailable',groups:[]}
       dupState='unavailable'
     }
@@ -392,15 +360,13 @@
     clearTimeout(state.pollTimer);
     const gallery = $('gallery');
     try {
-      const album = state.album;
-      const data = await getJSON('/api/albums/' + encodeURIComponent(album));
-      if (album !== state.album) return;
+      const data = await getJSON('/api/photos');
       const incoming = data.photos || [];
       const samePhotos = state.loaded && incoming.length === state.source.length &&
         incoming.every((p, i) => {
           const old = state.source[i];
           return old.id === p.id && old.thumb === p.thumb && old.taken === p.taken &&
-            old.album === p.album && old.name === p.name && old.format === p.format;
+            old.name === p.name && old.format === p.format;
         });
       refreshAtlas(!samePhotos);
       refreshTags(!samePhotos);
@@ -430,10 +396,6 @@
         if (idx >= 0) viewer.open(idx, state.tiles.get(pid));
       }
     } catch (err) {
-      if (err.status === 404 && state.album !== ALL) {
-        selectAlbum(ALL);
-        return;
-      }
       if (!state.loaded) showMessage('Can’t reach the Pi', 'Check it is switched on and on this network, then reload.');
     } finally {
       gallery.setAttribute('aria-busy', 'false');
@@ -447,7 +409,6 @@
       // Don't poll a backgrounded tab; resume on visibilitychange.
       return;
     }
-    try { await loadAlbums(); } catch (_) { /* loadPhotos reports it */ }
     await loadPhotos();
   }
 
@@ -563,32 +524,6 @@
   preferences.addEventListener('toggle', pollProcessing);
   document.addEventListener('visibilitychange', pollProcessing);
 
-  // ---------- Albums ----------
-
-  function renderAlbums() {
-    const nav = $('albums');
-    nav.replaceChildren(...state.albums.map((a) => {
-      const b = el('button', 'pill');
-      b.type = 'button';
-      b.setAttribute('aria-pressed', String(a.key === state.album));
-      b.append(document.createTextNode(a.name));
-      const c = el('span', 'count', a.count.toLocaleString());
-      c.setAttribute('aria-label', a.count + ' photos');
-      b.append(c);
-      b.addEventListener('click', () => selectAlbum(a.key));
-      return b;
-    }));
-  }
-
-  function selectAlbum(key) {
-    if (key === state.album && state.loaded) return;
-    state.album = key;
-    history.replaceState(null, '', key === ALL ? location.pathname : '#album=' + encodeURIComponent(key));
-    state.loaded = false;
-    renderAlbums();
-    loadPhotos();
-  }
-
   // ---------- Gallery ----------
 
   function showMessage(title, body) {
@@ -609,21 +544,19 @@
   mobile.addEventListener('change',syncColumns)
   columns.onchange=()=>{gallery.style.setProperty('--columns',columns.value);track()}
   $('order').onchange=renderGallery
-  $('albums').onclick=()=>$('library').hidePopover()
   const nav=document.querySelector('nav')
   nav.addEventListener('click',()=>nav.classList.remove('open'))
   nav.querySelector('a').onclick=e=>{
     e.preventDefault()
     placeReturn=null
     search.value=''
-    if(state.album!==ALL)selectAlbum(ALL)
-    else renderGallery()
+    renderGallery()
     window.scrollTo(0,0)
   }
   const pip=document.querySelector('#pip'),face=pip.querySelector('#face'),search=document.querySelector('input[type=search]')
   let placeReturn=null
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
-const searchHints=['photos','albums','names','dates']
+const searchHints=['photos','places','names','dates']
 let hintIndex=0
 function updateSearchHint(){
  const hint=search.clientWidth<155?'Search':'Search '+searchHints[hintIndex]
@@ -755,10 +688,10 @@ follow()
   window.addEventListener('resize',track)
   function renderGallery(){
     const query=search.value.trim().toLowerCase()
-    state.photos=state.source.filter(p=>(!favoritesOnly||favoriteIds.has(p.id))&&(!query||[p.album,p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])],...[...(personNames.get(p.id)||[])]].join(' ').toLowerCase().includes(query)))
+    state.photos=state.source.filter(p=>(!favoritesOnly||favoriteIds.has(p.id))&&(!query||[p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])],...[...(personNames.get(p.id)||[])]].join(' ').toLowerCase().includes(query)))
     if($('order').selectedIndex)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
-    $('collection').textContent=favoritesOnly?'FAVORITES':state.album===ALL?'LIBRARY':state.albums.find(a=>a.key===state.album)?.name||'Album'
+    $('collection').textContent=favoritesOnly?'FAVORITES':'LIBRARY'
     const grid=gallery.querySelector('.grid') || el('div','grid')
     const cards=state.photos.map((p,i)=>{
       const card=tile(p,i)
@@ -781,7 +714,7 @@ follow()
         showMessage('No favorite photos yet','Click the heart on any photo to add it to Favorites.')
         return
       }
-      const emptyHint=tagsData.state==='ready'?'Try another name, album, tag or date.':'Try another name, album or date.'
+      const emptyHint=tagsData.state==='ready'?'Try another name, tag or date.':'Try another name or date.'
       showMessage(query?'No matching photos':'No photos yet',query?emptyHint:'Upload photos to get started.')
       return
     }
@@ -1208,7 +1141,7 @@ follow()
         card.append(
           im,
           el('span', 'dup-card-name', it.name),
-          el('span', 'dup-card-meta', it.album + ' · ' + fmtSize(it.size)),
+          el('span', 'dup-card-meta', fmtSize(it.size)),
           actions,
         );
         grid.append(card);
@@ -1276,7 +1209,7 @@ follow()
           im.loading = 'lazy';
           im.src = p ? p.thumb : '/api/photos/' + encodeURIComponent(id) + '/thumb';
           const name = el('span', 'dup-card-name', p ? p.name : id);
-          const metaText = p ? [p.album, p.width + '×' + p.height, fmtSize(p.size)].join(' · ') : '';
+          const metaText = p ? [p.width + '×' + p.height, fmtSize(p.size)].join(' · ') : '';
           const meta = el('span', 'dup-card-meta', metaText);
           card.append(im, name, meta);
           card.addEventListener('click', () => {
@@ -1336,7 +1269,7 @@ follow()
 
     async function reloadAll(showDetailId) {
       peopleChecked = 0;
-      const data = await getJSON('/api/people?album=' + encodeURIComponent(state.album));
+      const data = await getJSON('/api/people');
       peopleData = data || { state: 'unavailable', people: [] };
       personNames.clear();
       for (const pe of peopleData.people || []) {
@@ -1385,7 +1318,7 @@ follow()
       activePersonId = personId;
       let detail;
       try {
-        detail = await getJSON('/api/people/' + encodeURIComponent(personId) + '?album=' + encodeURIComponent(state.album));
+        detail = await getJSON('/api/people/' + encodeURIComponent(personId));
       } catch {
         renderList();
         return;
@@ -1569,8 +1502,6 @@ follow()
     async function run(files) {
       if (busy || !files.length) return;
       busy = true;
-      // Show uploads where they land.
-      if (state.album !== ALL && state.album !== 'Uploads') selectAlbum(ALL);
 
       const total = files.reduce((n, f) => n + f.size, 0) || 1;
       let done = 0;
@@ -2022,8 +1953,6 @@ return update
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   window.addEventListener('hashchange', () => {
-    const a = readAlbumFromHash();
-    if (a && a !== state.album) selectAlbum(a);
     const pm = /^#photo=(.+)$/.exec(location.hash);
     if (pm) {
       const pid = decodeURIComponent(pm[1]);

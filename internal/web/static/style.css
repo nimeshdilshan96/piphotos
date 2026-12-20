@@ -458,10 +458,7 @@ nav>*:hover{color:black}
 .upload-btn{display:flex;align-items:center;gap:6px}
 .upload-btn .icon{width:15px;height:15px}
 .upload-btn:focus-within{outline:2px solid var(--accent)}
-#library,#preferences{position:fixed;inset:65px auto auto 50%;transform:translateX(-50%);margin:0;border:1px solid #ddd;border-radius:16px;padding:18px;max-width:92vw;max-height:70vh;background:white;color:#111}
-#albums{display:flex;gap:10px;flex-wrap:wrap}
-#albums button{cursor:pointer;color:#333;background:#eee}
-#albums button[aria-pressed=true]{background:#dbeaff}
+#preferences{position:fixed;inset:65px auto auto 50%;transform:translateX(-50%);margin:0;border:1px solid #ddd;border-radius:16px;padding:18px;max-width:92vw;max-height:70vh;background:white;color:#111}
 .grid{display:grid;grid-template-columns:repeat(var(--columns,6),minmax(0,1fr));gap:clamp(4px,1.4vw,20px)}
 .tile{aspect-ratio:3/4;border-radius:0;background:#eee}
 .viewer{background:rgba(32,33,35,.76);backdrop-filter:grayscale(1) blur(8px);--text:white;--text-muted:#ddd;--surface-2:#444;--text-2:white}
@@ -666,8 +663,6 @@ body.files-body header nav a[aria-disabled="true"]{opacity:.45;pointer-events:no
 .ftree-ico.file{fill:#eff4f9;stroke:#68849e}
 .ftree-ico.lock{fill:none;stroke:#9a6b25}
 .ftree-note{font-size:11px;color:#9a6b25;font-family:var(--font)}
-.ftree-jump{color:#2a92fe;text-decoration:none;font-size:12px;padding:0 3px;border-radius:4px;font-family:var(--font)}
-.ftree-jump:hover{background:rgba(42,146,254,.12)}
 .ftree-size{margin-left:auto;padding-left:14px;font-size:12px;color:#7a8188;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ftree-meta-item{padding:4px 0 4px 24px;font-size:12px;color:#7a8188;font-family:var(--font)}
 

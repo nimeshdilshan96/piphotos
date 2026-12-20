@@ -51,8 +51,8 @@ func TestTreeAggregationAndCache(t *testing.T) {
 	if len(tr.Root.Children) != 2 {
 		t.Fatalf("root children = %d, want 2 (symlink skipped)", len(tr.Root.Children))
 	}
-	if tr.Root.Children[0].Name != "photos" || tr.Root.Children[0].AlbumKey != "_all" {
-		t.Fatalf("first child = %+v, want photos (_all)", tr.Root.Children[0])
+	if tr.Root.Children[0].Name != "photos" {
+		t.Fatalf("first child = %+v, want photos", tr.Root.Children[0])
 	}
 	if tr.Root.Children[0].DirectSize != 100 || tr.Root.Children[0].DirectFiles != 1 {
 		t.Fatalf("photos direct = %d/%d, want 100/1", tr.Root.Children[0].DirectSize, tr.Root.Children[0].DirectFiles)
@@ -62,11 +62,8 @@ func TestTreeAggregationAndCache(t *testing.T) {
 		if c.Name == "trip" {
 			tripNode = c
 		}
-		if c.Name == ".trash" && c.AlbumKey != "" {
-			t.Fatalf(".trash should not have albumKey, got %q", c.AlbumKey)
-		}
 	}
-	if tripNode == nil || tripNode.AlbumKey != "trip" || tripNode.Size != 500 || tripNode.Files != 2 {
+	if tripNode == nil || tripNode.Size != 500 || tripNode.Files != 2 {
 		t.Fatalf("unexpected tripNode: %+v", tripNode)
 	}
 
@@ -112,9 +109,6 @@ func TestListDirSortingTruncationAndLookup(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if listing.AlbumKey != "trip" {
-		t.Fatalf("albumKey = %q, want trip", listing.AlbumKey)
 	}
 	if listing.TotalFiles != 3 || !listing.Truncated {
 		t.Fatalf("totalFiles=%d truncated=%v, want 3/true", listing.TotalFiles, listing.Truncated)

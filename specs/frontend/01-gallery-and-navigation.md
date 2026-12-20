@@ -4,7 +4,7 @@
 
 **Scroll.** The title, search and Pip dock as the heading reaches the top on desktop. Narrow layouts use a menu. On phones the controls dock as soon as scrolling begins and the header map stays hidden. The sticky date tracks the visible row and the highlighted divider segment follows scroll progress.
 
-**Search.** The browser filters the active album by a case-insensitive substring in the album, filename, timestamp, displayed date, format, available place label, suggested/accepted tags (when `PIPHOTOS_TAGS=true`), or named people (when `PIPHOTOS_PEOPLE=true`). Rotating examples change the placeholder only. Names refer to filenames. Clearing the query restores the album.
+**Search.** The browser filters the gallery by a case-insensitive substring in the filename, timestamp, displayed date, format, available place label, suggested/accepted tags (when `PIPHOTOS_TAGS=true`), or named people (when `PIPHOTOS_PEOPLE=true`). Rotating examples change the placeholder only. Names refer to filenames. Clearing the query restores the gallery.
 
 ## Favorites
 
@@ -27,7 +27,7 @@ Database state stays in sync with Trash actions:
 The **Files** navigation tab opens a dedicated read-only page at `/files` ([files.html](../../internal/web/static/files.html), [files.js](../../internal/web/static/files.js)) rooted at `PIPHOTOS_STORAGE_ROOT` (flag `-storage-root`; defaults to `PIPHOTOS_DIR`). It queries `GET /api/storage` (cached for 30 s, `?refresh=1` to rescan) and `GET /api/storage/dir?path=...` to display:
 
 - A compact **available space** summary at the top showing free, used, and total capacity with a single slim progress bar.
-- A **connector-line file structure tree** in monospace with soft folder/file icons, subtle right-aligned sizes, and lock notes for unreadable directories. Expanding a folder lazily loads its files inline (showing `… and N more files` if truncated at 200). Indexed library photos link directly to `/#photo=...` and album folders include a `↗` link back to Photos.
+- A **connector-line file structure tree** in monospace with soft folder/file icons, subtle right-aligned sizes, and lock notes for unreadable directories. Expanding a folder lazily loads its files inline (showing `… and N more files` if truncated at 200). Indexed library photos link directly to `/#photo=...`.
 
 Symlinks are skipped and directory listing enforces strict relative path validation so browsing cannot escape the configured root.
 

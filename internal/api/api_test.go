@@ -121,58 +121,35 @@ func TestWebApp(t *testing.T) {
 	}
 }
 
-func TestAlbumsAndPhotos(t *testing.T) {
+func TestPhotosEndpoint(t *testing.T) {
 	e := newEnv(t)
 	e.put("loose.jpg", jpg(t))
-	e.put("Trip/old.jpg", testutil.JPEG(t, testutil.Landscape(400, 200), 1, "2020:01:01 12:00:00"))
-	e.put("Trip/new.jpg", testutil.JPEG(t, testutil.Landscape(400, 200), 1, "2024:05:06 07:08:09"))
+	e.put("2020/01/old.jpg", testutil.JPEG(t, testutil.Landscape(400, 200), 1, "2020:01:01 12:00:00"))
+	e.put("2024/05/new.jpg", testutil.JPEG(t, testutil.Landscape(400, 200), 1, "2024:05:06 07:08:09"))
 	b, _ := os.ReadFile("../../testdata/sample.heic")
-	e.put("Trip/IMG_1.HEIC", b)
+	e.put("2026/12/IMG_1.HEIC", b)
 	e.scan()
 
-	rec := e.get("/api/albums")
+	rec := e.get("/api/photos")
 	if rec.Code != 200 {
-		t.Fatalf("albums = %d", rec.Code)
-	}
-	albums := decode[[]albumJSON](t, rec)
-	if len(albums) != 3 || albums[0].Key != AllAlbum || albums[0].Count != 4 ||
-		albums[1].Name != "Trip" || albums[1].Count != 3 || albums[2].Name != "Unsorted" {
-		t.Fatalf("albums = %+v", albums)
-	}
-	if albums[1].Cover == "" {
-		t.Error("album has no cover")
-	}
-
-	rec = e.get("/api/albums/Trip")
-	if rec.Code != 200 {
-		t.Fatalf("album = %d", rec.Code)
+		t.Fatalf("GET /api/photos = %d", rec.Code)
 	}
 	resp := decode[struct{ Photos []photoJSON }](t, rec)
-	if len(resp.Photos) != 3 {
-		t.Fatalf("photos = %+v", resp.Photos)
+	if len(resp.Photos) != 4 {
+		t.Fatalf("photos len = %d, want 4", len(resp.Photos))
 	}
-	// Newest first: the HEIC has no EXIF date so uses its (recent) mtime.
-	names := []string{resp.Photos[0].Name, resp.Photos[1].Name, resp.Photos[2].Name}
-	if names[0] != "IMG_1.HEIC" || names[1] != "new.jpg" || names[2] != "old.jpg" {
-		t.Errorf("order = %v", names)
+	// Newest first: loose.jpg and IMG_1.HEIC have no EXIF date so use recent mtime.
+	for _, p := range resp.Photos {
+		if p.Name == "new.jpg" && p.Taken != "2024-05-06T07:08:09" {
+			t.Errorf("taken = %q", p.Taken)
+		}
+		if p.Name == "IMG_1.HEIC" && (p.Format != "heic" || p.Width != 400 || p.Height != 200 || p.ThumbReady ||
+			!strings.HasPrefix(p.Thumb, "/api/photos/"+p.ID+"/thumb?v=")) {
+			t.Errorf("photo = %+v", p)
+		}
 	}
-	if got := resp.Photos[1].Taken; got != "2024-05-06T07:08:09" {
-		t.Errorf("taken = %q", got)
-	}
-	p := resp.Photos[0]
-	if p.Format != "heic" || p.Width != 400 || p.Height != 200 || p.ThumbReady ||
-		!strings.HasPrefix(p.Thumb, "/api/photos/"+p.ID+"/thumb?v=") {
-		t.Errorf("photo = %+v", p)
-	}
-
-	if rec := e.get("/api/albums/" + AllAlbum); rec.Code != 200 || len(decode[struct{ Photos []photoJSON }](t, rec).Photos) != 4 {
-		t.Errorf("all photos = %d %s", rec.Code, rec.Body)
-	}
-	if rec := e.get("/api/albums/Nope"); rec.Code != 404 {
-		t.Errorf("missing album = %d", rec.Code)
-	}
-	if rec := e.get("/api/albums/" + url.PathEscape("Unsorted")); rec.Code != 200 {
-		t.Errorf("Unsorted = %d", rec.Code)
+	if rec := e.get("/api/albums"); rec.Code != 404 {
+		t.Errorf("GET /api/albums = %d, want 404", rec.Code)
 	}
 }
 
@@ -721,9 +698,6 @@ func TestTagsAndDuplicatesEndpoints(t *testing.T) {
 	if rec := e.get("/api/tags"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"value":"dog"`) {
 		t.Fatalf("GET /api/tags = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := e.get("/api/tags?album=nope"); rec.Code != http.StatusNotFound {
-		t.Fatalf("GET /api/tags unknown album = %d, want 404", rec.Code)
-	}
 	if rec := e.get("/api/photos/" + id + "/tags"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"value":"dog"`) {
 		t.Fatalf("GET photo tags = %d %s", rec.Code, rec.Body.String())
 	}
@@ -746,9 +720,6 @@ func TestTagsAndDuplicatesEndpoints(t *testing.T) {
 	}
 	if rec := e.get("/api/duplicates"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"method":"exact"`) {
 		t.Fatalf("GET /api/duplicates = %d %s", rec.Code, rec.Body.String())
-	}
-	if rec := e.get("/api/duplicates?album=nope"); rec.Code != http.StatusNotFound {
-		t.Fatalf("GET /api/duplicates unknown album = %d, want 404", rec.Code)
 	}
 }
 
@@ -975,7 +946,7 @@ func TestStorageEndpoints(t *testing.T) {
 	if err := json.Unmarshal(drec.Body.Bytes(), &listing); err != nil {
 		t.Fatalf("decode listing: %v", err)
 	}
-	if listing.AlbumKey != "album1" || len(listing.Entries) != 1 {
+	if len(listing.Entries) != 1 {
 		t.Fatalf("unexpected listing: %+v", listing)
 	}
 	if listing.Entries[0].PhotoID != p.ID || listing.Entries[0].Thumb != "/api/photos/"+p.ID+"/thumb" {

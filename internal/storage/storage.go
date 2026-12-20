@@ -17,11 +17,10 @@ import (
 )
 
 const (
-	maxDepth      = 16
-	cacheTTL      = 30 * time.Second
-	defaultLimit  = 200
-	maxLimit      = 500
-	allAlbumKey   = "_all"
+	maxDepth     = 16
+	cacheTTL     = 30 * time.Second
+	defaultLimit = 200
+	maxLimit     = 500
 )
 
 var (
@@ -47,7 +46,6 @@ type DirNode struct {
 	DirectFiles int        `json:"directFiles"`
 	Dirs        int        `json:"dirs"`
 	Unreadable  bool       `json:"unreadable,omitempty"`
-	AlbumKey    string     `json:"albumKey,omitempty"`
 	Children    []*DirNode `json:"children,omitempty"`
 }
 
@@ -74,7 +72,6 @@ type Entry struct {
 // DirListing holds the direct children of one directory.
 type DirListing struct {
 	Path       string  `json:"path"`
-	AlbumKey   string  `json:"albumKey,omitempty"`
 	TotalFiles int     `json:"totalFiles"`
 	Truncated  bool    `json:"truncated,omitempty"`
 	Entries    []Entry `json:"entries"`
@@ -177,9 +174,8 @@ func readDisk(p string) (DiskInfo, error) {
 
 func (s *Scanner) walkDir(abs, rel, name string, depth int) *DirNode {
 	node := &DirNode{
-		Name:     name,
-		Path:     rel,
-		AlbumKey: s.albumKey(abs),
+		Name: name,
+		Path: rel,
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
@@ -230,31 +226,6 @@ func (s *Scanner) walkDir(abs, rel, name string, depth int) *DirNode {
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})
 	return node
-}
-
-// albumKey maps directories inside photosDir to PiPhotos album keys.
-func (s *Scanner) albumKey(abs string) string {
-	if s.photosDir == "" {
-		return ""
-	}
-	if abs == s.photosDir {
-		return allAlbumKey
-	}
-	rel, err := filepath.Rel(s.photosDir, abs)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-		return ""
-	}
-	slash := filepath.ToSlash(rel)
-	parts := strings.Split(slash, "/")
-	for _, p := range parts {
-		if strings.HasPrefix(p, ".") || strings.HasPrefix(p, "@") {
-			return ""
-		}
-	}
-	if len(parts) == 1 {
-		return parts[0]
-	}
-	return ""
 }
 
 // ListDir returns the direct children of rel under the storage root.
@@ -351,7 +322,6 @@ func (s *Scanner) ListDir(rel string, limit int, photoLookup func(relToPhotos st
 	out = append(out, files...)
 	return &DirListing{
 		Path:       clean,
-		AlbumKey:   s.albumKey(abs),
 		TotalFiles: totalFiles,
 		Truncated:  truncated,
 		Entries:    out,
