@@ -4,7 +4,7 @@
 
 The optional map uses [bundled country boundaries and cities](../../internal/processing/data/README.md). The [worker](architecture.md) stores a per-photo resolution and keeps source GPS private. The [frontend guide](../frontend/03-location-map.md) describes country clusters, inline labels, selection and the gallery preview.
 
-`GET /api/map?album=_all` returns state, aggregate `coverage` counts, places with label, country and photo IDs, and links between photo IDs. Omitting album selects the entire gallery, and optional `from` / `to` (`YYYY-MM-DD`) parameters filter by capture date. The browser filters by search (including `"No location"`) and samples points. Selecting a node opens inspection with jump-to-photo and place-filter actions. The extended paginated drill-down API below remains a proposal.
+`GET /api/map` returns state, aggregate `coverage` counts, places with label, country and photo IDs, and links between photo IDs. Optional `from` / `to` (`YYYY-MM-DD`) parameters filter by capture date. The browser filters by search (including `"No location"`) and samples points. Selecting a node opens inspection with jump-to-photo and place-filter actions. The extended paginated drill-down API below remains a proposal.
 
 ## Original design goals for EXIF and places
 

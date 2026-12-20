@@ -92,7 +92,7 @@ Recommended layout for a writable external disk
 
 ```text
 /mnt/nas_disk1/
-├── photos/                   existing originals and albums
+├── photos/                   existing originals (flat or nested YYYY/MM/ folders)
 ├── piphotos-cache/           generated previews
 └── piphotos-backup/          private nightly SQLite state snapshot (0700)
 
@@ -101,14 +101,14 @@ Recommended layout for a writable external disk
     └── library.db            created by PiPhotos
 ```
 
-The service needs directory traversal, directory listing and file read access. Check the actual service account, including a representative file in a nested album. Replace the example filename.
+The service needs directory traversal, directory listing and file read access. Check the actual service account, including a representative file in a nested subfolder. Replace the example filename.
 
 ```sh
 sudo -u piphotos ls /mnt/nas_disk1/photos
 sudo -u piphotos test -r "/mnt/nas_disk1/photos/Album/example.jpg" && echo readable
 ```
 
-If access fails, grant access through an existing group or a scoped ACL on Linux filesystems. Preserve the ownership of the photo collection. Avoid recursive ownership changes. For browsing alone, the originals can be read-only. For uploads, the service must be able to create and write the `Uploads/YYYY/MM` tree.
+If access fails, grant access through an existing group or a scoped ACL on Linux filesystems. Preserve the ownership of the photo collection. Avoid recursive ownership changes. For browsing alone, the originals can be read-only. For uploads and Trash, the service must be able to create and write subfolders (for example, `find /mnt/nas_disk1/photos -type d -not -path '*/.trash*' -exec setfacl -m u:piphotos:rwx,d:u:piphotos:rwX {} +` so existing and future subfolders inherit write access).
 
 For a writable ext4 drive, create a dedicated cache and a private backup directory, and check that the service can write to both. Keeping the live SQLite database on `/var/lib/piphotos/state` avoids WAL locking issues over non-native filesystems, while nightly snapshots under `/mnt/nas_disk1/piphotos-backup` survive an SD card rebuild without reprocessing the whole library.
 
@@ -130,6 +130,7 @@ Run `sudoedit /etc/default/piphotos` on the Pi. Add or update the following entr
 ```ini
 PIPHOTOS_DIR=/mnt/nas_disk1/photos
 PIPHOTOS_SOURCE_MOUNT=/mnt/nas_disk1
+PIPHOTOS_STORAGE_ROOT=/mnt/nas_disk1
 PIPHOTOS_CACHE=/mnt/nas_disk1/piphotos-cache
 PIPHOTOS_STATE=/var/lib/piphotos/state
 PIPHOTOS_STATE_BACKUP=/mnt/nas_disk1/piphotos-backup
@@ -173,7 +174,7 @@ Open `http://192.168.1.50:8080/` using your Pi's address. A healthy server can s
 
 ## What happens on the first run
 
-1. **Discovery.** The gallery scans supported files at startup and normally every five minutes. Existing subfolders become albums. The web server can answer requests while scanning.
+1. **Discovery.** The gallery scans supported files at startup and normally every five minutes. Existing subfolders are scanned recursively. The web server can answer requests while scanning.
 2. **Indexing.** Files discovered on disk need two observations with unchanged size and modification time before durable registration. Allow another scan cycle after the first pass. App uploads enter processing immediately. The gallery count can lead the SQLite count.
 3. **Previews.** Browsing requests get priority. Small sRGB previews are queued in the background. Larger viewer previews are generated on demand. Original files and embedded metadata stay unchanged.
 4. **Places.** The index records usable GPS coordinates from supported originals. Overnight, the worker uses bundled boundaries and cities, including a conservative 2 km nearest-land fallback. The default city radius is 25 km. Some results are country-only. Missing GPS does not become a guessed location.

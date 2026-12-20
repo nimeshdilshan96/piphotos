@@ -4,7 +4,7 @@ A small photo server for a Raspberry Pi with 1 GB of RAM. Anyone on the home net
 
 PiPhotos ships as one static Go binary. The gallery runs with an in-memory index by default. The optional [processing service](#library-processing) keeps its state in an embedded SQLite database.
 
-- Subfolders of the photos folder are albums. Files sitting directly in it go in **Unsorted**. Uploads go to `Uploads/YYYY/MM/`.
+- Photos can live in the root or nested subfolders (for example `YYYY/MM/`). Uploads go to `Uploads/YYYY/MM/`.
 - Formats: JPEG, PNG, GIF, WebP and HEIC/HEIF (iPhone). The format is detected from the file contents, not the extension.
 - Thumbnails are JPEGs cached in the cache folder. That folder is safe to delete: everything in it is regenerated.
 - Photos copied in over SCP, Samba or Syncthing appear within 5 minutes.
@@ -78,7 +78,8 @@ sudo systemctl restart piphotos
 
 | Flag | Env | Default | Meaning |
 |---|---|---|---|
-| `-photos` | `PIPHOTOS_DIR` | `./photos` | Folder of originals. Subfolders are albums. |
+| `-photos` | `PIPHOTOS_DIR` | `./photos` | Folder of originals (scanned recursively). |
+| `-storage-root` | `PIPHOTOS_STORAGE_ROOT` | `PIPHOTOS_DIR` | Root directory shown on the read-only `/files` page. |
 | `-cache` | `PIPHOTOS_CACHE` | `./cache` | Thumbnail cache. Safe to delete. |
 | `-addr` | `PIPHOTOS_ADDR` | `:8080` | Listen address. If you change the port, also set `PIPHOTOS_HEALTH_URL` and pass `PORT=` to `make deploy`. |
 | `-max-upload-mb` | `PIPHOTOS_MAX_UPLOAD_MB` | `50` | Per-file upload limit. |
@@ -219,18 +220,34 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 | Method | Path | |
 |---|---|---|
 | GET | `/` | Web app |
-| GET | `/api/albums` | `[{key, name, count, cover}]`. The first entry is "All photos", with key `_all`. |
-| GET | `/api/albums/{album}` | `{album, photos: [{id, name, album, taken, width, height, size, format, thumb, large, original, thumbReady}]}`, newest first. |
+| GET | `/files` | Standalone read-only drive & file tree page |
+| GET | `/api/photos` | `{photos: [{id, name, taken, width, height, size, format, thumb, large, original, thumbReady}]}`, newest first. |
 | GET | `/api/photos/{id}/thumb` | Grid JPEG. `Cache-Control: immutable` when `?v=` matches. |
 | GET | `/api/photos/{id}/large` | 1600 px JPEG |
 | GET | `/api/photos/{id}/original` | Original file. Add `?download=1` for `Content-Disposition: attachment`. |
 | POST | `/api/upload` | `multipart/form-data`, one or more files. Returns `201 {ids: [...]}`. Errors: `413` too large, `415` not an image. |
+| GET | `/api/favorites` | Favorite state and favorited photo IDs when processing is enabled. |
+| POST | `/api/photos/{id}/favorite` | Toggle favorite (`{favorite: true|false}`). |
+| POST | `/api/photos/trash` | Move selected photo IDs to `<photos>/.trash/` and mark `missing_at` in SQLite. |
+| GET | `/api/trash` | List trashed items with upright preview thumbnail URLs. |
+| GET | `/api/trash/{id}/thumb` | On-the-fly upright JPEG preview for a trashed item (including HEIC). |
+| POST | `/api/trash/{id}/restore` | Restore a trashed photo back to its original folder. |
+| DELETE | `/api/trash/{id}` | Permanently delete one trashed photo and purge its SQLite records. |
+| POST | `/api/trash/empty` | Permanently delete all trashed photos and purge their SQLite records. |
 | GET | `/api/status` | `{photos, lastBackup}` |
-| GET | `/api/map?album=_all` | Sharing state, resolved place labels, gallery photo IDs and adjacent photo pairs. Omit album for the whole gallery. |
-| GET | `/api/tags?album=_all` | Tag state and effective tag-to-photo associations when `PIPHOTOS_TAGS=true` (otherwise `state: "disabled"`). |
+| GET | `/api/map` | Sharing state, resolved place labels, gallery photo IDs and adjacent photo pairs. |
+| GET | `/api/tags` | Tag state and effective tag-to-photo associations when `PIPHOTOS_TAGS=true` (otherwise `state: "disabled"`). |
 | GET | `/api/photos/{id}/tags` | Effective tags for one photo when `PIPHOTOS_TAGS=true`. |
 | POST | `/api/photos/{id}/tags` | Tag review action (`add`, `accept`, `reject`, `rename`, `remove`) when `PIPHOTOS_TAGS=true`. |
-| GET | `/api/duplicates?album=_all` | Read-only confirmed exact copy and similar photo groups when `PIPHOTOS_DUPLICATES=true`. |
+| GET | `/api/duplicates` | Read-only confirmed exact copy and similar photo groups when `PIPHOTOS_DUPLICATES=true`. |
+| GET | `/api/people` | Detected people clusters when `PIPHOTOS_PEOPLE=true` (otherwise `state: "disabled"`). |
+| GET | `/api/people/{id}` | Person detail with face records when `PIPHOTOS_PEOPLE=true`. |
+| POST | `/api/people/{id}` | Rename/merge/hide person when `PIPHOTOS_PEOPLE=true`. |
+| POST | `/api/faces/{id}` | Confirm/reject/split/exclude face when `PIPHOTOS_PEOPLE=true`. |
+| GET | `/api/faces/{id}/crop` | Face crop JPEG preview when `PIPHOTOS_PEOPLE=true`. |
+| POST | `/api/people/purge` | Purge stored face records, links, and names when `PIPHOTOS_PEOPLE=true`. |
+| GET | `/api/storage` | Cached drive capacity and directory tree for `/files` (`?refresh=1` to rescan). |
+| GET | `/api/storage/dir` | Direct children of `?path=...` (read-only, traversal-checked) with library photo IDs/thumbnails. |
 | GET | `/api/processing/status` | Read-only worker phase, pause reason, scan time, job counts, storage and backup status. |
 | GET | `/healthz` | `ok` |
 
@@ -248,9 +265,10 @@ The layout:
 ```
 main.go              flags, wiring, HTTP server, graceful shutdown
 internal/library     folder scan, in-memory index, ids, format sniffing, EXIF
+internal/storage     read-only drive usage & directory tree scanner for /files
 internal/thumbs      decode, orient, resize, disk cache, worker pool
 internal/api         HTTP handlers, upload, request log
-internal/web         embedded index.html, app.js, style.css
+internal/web         embedded index.html, app.js, files.html, files.js, style.css
 deploy/              systemd unit
 testdata/            HEIC fixtures (see testdata/README.md)
 ```

@@ -14,12 +14,12 @@ When durable processing is enabled, each tile shows a subtle white-outlined hear
 
 Hovering a tile shows a subtle top dark gradient and a compact circular checkmark (`19 px`) in the top-left corner. Tiles isolate their stacking context (`isolation: isolate`) so overlays stay cleanly behind the sticky date bar (`#products`, `z-index: 3`). Clicking a checkmark enters selection mode (further tile clicks toggle selection, `Shift+click` selects a range, and `Escape` clears selection).
 
-When one or more photos are selected, a single blue Trash icon button (`#2a92fe`) with the selected count appears on the right edge of the sticky date bar aligned with the photo grid. Clicking it moves the selected photos in one click to a hidden `<photos>/.trash/` folder ignored by library scans. **Settings → Trash (`Trash (N)`)** opens a dialog with upright previews (including HEIC), **Restore** (non-clobbering rename back into the original album folder), permanent **Delete**, and **Empty Trash** (both permanent actions ask for confirmation).
+When one or more photos are selected, a single blue Trash icon button (`#2a92fe`) with the selected count appears on the right edge of the sticky date bar aligned with the photo grid. Clicking it moves the selected photos in one click to a hidden `<photos>/.trash/` folder ignored by library scans. **Settings → Trash (`Trash (N)`)** opens a dialog with upright previews (including HEIC), **Restore** (non-clobbering rename back into the original folder), permanent **Delete**, and **Empty Trash** (both permanent actions ask for confirmation).
 
 Database state stays in sync with Trash actions:
 
 - **Move to Trash** (`POST /api/photos/trash`) moves the original into `<photos>/.trash/` and immediately sets `missing_at` on the SQLite `photos` row (`MarkTrashed`), hiding the photo right away from Favorites, Tags, Maps, and People while preserving its metadata, favorites, tags, and face links in case it is restored.
-- **Restore** (`POST /api/trash/{id}/restore`) moves the file back into its original album folder (non-clobbering rename); the library index clears `missing_at` so all previously saved metadata, favorites, tags, and people links return automatically.
+- **Restore** (`POST /api/trash/{id}/restore`) moves the file back into its original folder (non-clobbering rename); the library index clears `missing_at` so all previously saved metadata, favorites, tags, and people links return automatically.
 - **Permanent Delete** (`DELETE /api/trash/{id}`) and **Empty Trash** (`POST /api/trash/empty`) remove the file(s) from disk and immediately purge their SQLite records (`DeletePhotos`): deleting `photos` (cascading via `ON DELETE CASCADE` to `photo_metadata`, `photo_places`, `duplicates`, `annotations`, `jobs`, `faces`, and `face_rejections`), deleting `observations`, removing any `people` rows left with zero faces, and updating `people.cover_face` on surviving people whose cover face was deleted.
 
 ## Files (Drive browser)
@@ -33,6 +33,6 @@ Symlinks are skipped and directory listing enforces strict relative path validat
 
 ## Keeping the scroll position
 
-The server normally scans every five minutes. The browser refreshes the gallery every minute, or every three seconds while thumbnails are pending. These are independent schedules. The scroll fix in PR #2 keeps existing tiles mounted on unchanged refreshes and updates thumbnail readiness in place. The renderer reuses tiles by photo ID when reconciling the visible list. An old map response cannot replace a newer album selection.
+The server normally scans every five minutes. The browser refreshes the gallery every minute, or every three seconds while thumbnails are pending. These are independent schedules. The scroll fix in PR #2 keeps existing tiles mounted on unchanged refreshes and updates thumbnail readiness in place. The renderer reuses tiles by photo ID when reconciling the visible list. An old map response cannot overwrite a newer refresh.
 
 To check for regressions, scroll several screens down and wait through a refresh. Check the visible photo, date and scroll position again after a thumbnail becomes ready and after returning from another browser tab. Open and close the viewer. None of those actions should jump to the first row. Changing filters or column count can move rows.

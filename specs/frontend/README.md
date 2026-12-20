@@ -4,7 +4,7 @@ The Go binary embeds [HTML](../../internal/web/static/index.html), [CSS](../../i
 
 | Guide | What to check |
 | --- | --- |
-| [Gallery and navigation](01-gallery-and-navigation.md) | Columns, filters, docking and refresh behavior |
+| [Gallery and navigation](01-gallery-and-navigation.md) | Columns, filters, docking, Favorites, Trash, `/files`, and refresh behavior |
 | [Photo viewer](02-photo-viewer.md) | Navigation, preview loading and focus |
 | [Location map](03-location-map.md) | Graph, labels, interaction and the idle photo |
 | [Pip](04-pip-companion.md) | Pointer tracking, idle animation and motion preferences |
@@ -13,4 +13,4 @@ Photos, Favorites, Maps, People (opt-in via `PIPHOTOS_PEOPLE=true`), Files, and 
 
 ## Release checks
 
-Use a mixed gallery with at least two rows of thumbnails and several resolved places. Try a desktop viewport, 760 and 761 px, and phone widths of 320, 390 and 430 px. Repeat with reduced motion. Test an empty album, a one-photo search, map sharing disabled and a pending preview. Verify that the grid and viewer remain usable without location data. These are regression checks to run on a release, not a record of completed device tests.
+Use a mixed gallery with at least two rows of thumbnails and several resolved places. Try a desktop viewport, 760 and 761 px, and phone widths of 320, 390 and 430 px. Repeat with reduced motion. Test an empty gallery, a one-photo search, map sharing disabled and a pending preview. Verify that the grid and viewer remain usable without location data. These are regression checks to run on a release, not a record of completed device tests.

@@ -1,6 +1,6 @@
 # Homepage and expanded map
 
-Enable both [processing and map sharing](../../README.md#library-processing). The gallery pairs the current album with the [map response](../library-processing/02-location-map.md) using photo IDs. The client applies the current search before grouping. Photos without resolved places stay in the gallery.
+Enable both [processing and map sharing](../../README.md#library-processing). The gallery pairs its photos with the [map response](../library-processing/02-location-map.md) using photo IDs. The client applies the current search before grouping. Photos without resolved places stay in the gallery.
 
 ## Reading the graph
 
