@@ -165,6 +165,8 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 	if jobs != nil {
 		srv.Favorites = jobs.Favorites
 		srv.SetFavorite = jobs.SetFavorite
+		srv.OnTrash = jobs.MarkTrashed
+		srv.OnPurgeTrash = jobs.DeletePhotos
 	}
 	if jobs != nil && os.Getenv("PIPHOTOS_MAP") == "true" {
 		srv.LocationMap = jobs.LocationMap

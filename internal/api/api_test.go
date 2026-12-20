@@ -871,9 +871,22 @@ func TestTrashAPI(t *testing.T) {
 	e.scan()
 	p := e.lib.All()[0]
 
+	var trashedPaths, purgedPaths []string
+	e.srv.OnTrash = func(_ context.Context, paths []string) error {
+		trashedPaths = append(trashedPaths, paths...)
+		return nil
+	}
+	e.srv.OnPurgeTrash = func(_ context.Context, paths []string) error {
+		purgedPaths = append(purgedPaths, paths...)
+		return nil
+	}
+
 	// Trash photo via API.
 	if rec := e.do(httptest.NewRequest("POST", "/api/photos/trash", strings.NewReader(`{"ids":["`+p.ID+`"]}`))); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"trashed":1`) {
 		t.Fatalf("POST trash = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(trashedPaths) != 1 || trashedPaths[0] != "a.jpg" {
+		t.Fatalf("OnTrash paths = %v, want [a.jpg]", trashedPaths)
 	}
 	// Trash list contains 1 item with thumb URL.
 	rec := e.get("/api/trash")
@@ -911,6 +924,9 @@ func TestTrashAPI(t *testing.T) {
 	}
 	if drec := e.do(httptest.NewRequest("DELETE", "/api/trash/"+item.ID, nil)); drec.Code != 200 || !strings.Contains(drec.Body.String(), `"deleted":true`) {
 		t.Fatalf("DELETE trash item = %d %s", drec.Code, drec.Body.String())
+	}
+	if len(purgedPaths) != 1 || purgedPaths[0] != "a.jpg" {
+		t.Fatalf("OnPurgeTrash paths = %v, want [a.jpg]", purgedPaths)
 	}
 	if erec := e.do(httptest.NewRequest("POST", "/api/trash/empty", nil)); erec.Code != 200 {
 		t.Fatalf("POST empty trash = %d %s", erec.Code, erec.Body.String())

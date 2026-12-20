@@ -231,32 +231,35 @@ func (l *Library) RestoreTrash(id string) (*Photo, error) {
 	return l.Add(dstRel)
 }
 
-// PurgeTrash permanently deletes a single file from Trash.
-func (l *Library) PurgeTrash(id string) error {
-	_, full, err := l.ResolveTrash(id)
+// PurgeTrash permanently deletes a single file from Trash and returns its
+// original relative path.
+func (l *Library) PurgeTrash(id string) (string, error) {
+	rel, full, err := l.ResolveTrash(id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Remove(full); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return ErrNotFound
+			return "", ErrNotFound
 		}
-		return err
+		return "", err
 	}
 	pruneEmptyDirs(filepath.Dir(full), l.trashRoot())
-	return nil
+	return rel, nil
 }
 
-// EmptyTrash permanently deletes every photo currently in Trash.
-func (l *Library) EmptyTrash() (int, error) {
+// EmptyTrash permanently deletes every photo currently in Trash and returns
+// their original relative paths.
+func (l *Library) EmptyTrash() ([]string, error) {
 	items, err := l.TrashList()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	deleted := 0
+	deleted := []string{}
 	for _, it := range items {
-		if err := l.PurgeTrash(it.ID); err == nil {
-			deleted++
+		rel, err := l.PurgeTrash(it.ID)
+		if err == nil {
+			deleted = append(deleted, rel)
 		} else if !errors.Is(err, ErrNotFound) {
 			return deleted, err
 		}

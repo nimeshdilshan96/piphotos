@@ -104,12 +104,12 @@ func TestTrashLifecycleAndTraversalRejection(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatalf("expected 2 trashed items, got %d err=%v", len(items), err)
 	}
-	if err := lib.PurgeTrash(items[0].ID); err != nil {
-		t.Fatal(err)
+	if rel, err := lib.PurgeTrash(items[0].ID); err != nil || rel == "" {
+		t.Fatalf("PurgeTrash = %q err=%v", rel, err)
 	}
 	deleted, err := lib.EmptyTrash()
-	if err != nil || deleted != 1 {
-		t.Fatalf("EmptyTrash = %d err=%v, want 1", deleted, err)
+	if err != nil || len(deleted) != 1 {
+		t.Fatalf("EmptyTrash = %v err=%v, want 1 path", deleted, err)
 	}
 	if items, err = lib.TrashList(); err != nil || len(items) != 0 {
 		t.Fatalf("expected empty trash after EmptyTrash, got %+v err=%v", items, err)

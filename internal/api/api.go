@@ -52,6 +52,8 @@ type Server struct {
 	PurgePeople      func(context.Context) error
 	Favorites        func(context.Context, []*library.Photo) (processing.FavoritesData, error)
 	SetFavorite      func(context.Context, *library.Photo, bool) (bool, error)
+	OnTrash          func(context.Context, []string) error
+	OnPurgeTrash     func(context.Context, []string) error
 	// Web is the embedded front end, served at /.
 	Web fs.FS
 	// Now is replaceable in tests; it decides the Uploads/YYYY/MM folder.
@@ -543,9 +545,15 @@ func (s *Server) trashPhotos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trashed := 0
+	trashedPaths := []string{}
 	failed := []string{}
 	permDenied := 0
 	for _, id := range req.IDs {
+		p, gerr := s.Lib.Get(id)
+		if gerr != nil {
+			failed = append(failed, id)
+			continue
+		}
 		err := s.Lib.Trash(id)
 		if err != nil {
 			failed = append(failed, id)
@@ -555,6 +563,12 @@ func (s *Server) trashPhotos(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		trashed++
+		trashedPaths = append(trashedPaths, p.Path)
+	}
+	if trashed > 0 && s.OnTrash != nil {
+		if err := s.OnTrash(r.Context(), trashedPaths); err != nil {
+			log.Printf("trash db cleanup: %v", err)
+		}
 	}
 	if trashed == 0 && permDenied == len(req.IDs) {
 		writeError(w, http.StatusForbidden, "photos directory is read-only")
@@ -641,7 +655,7 @@ func (s *Server) trashRestore(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	err := s.Lib.PurgeTrash(r.PathValue("id"))
+	rel, err := s.Lib.PurgeTrash(r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, library.ErrNotFound) || errors.Is(err, library.ErrBadPath) {
 			writeError(w, http.StatusNotFound, "trash item not found")
@@ -649,6 +663,11 @@ func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusInternalServerError, "could not delete photo")
 		return
+	}
+	if s.OnPurgeTrash != nil {
+		if err := s.OnPurgeTrash(r.Context(), []string{rel}); err != nil {
+			log.Printf("purge trash db cleanup: %v", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Deleted bool `json:"deleted"`
@@ -662,9 +681,14 @@ func (s *Server) trashEmpty(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not empty trash")
 		return
 	}
+	if len(deleted) > 0 && s.OnPurgeTrash != nil {
+		if err := s.OnPurgeTrash(r.Context(), deleted); err != nil {
+			log.Printf("empty trash db cleanup: %v", err)
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Deleted int `json:"deleted"`
-	}{deleted})
+	}{len(deleted)})
 }
 
 func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) {
