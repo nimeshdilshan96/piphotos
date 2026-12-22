@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Settings · PiPhotos</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="files-body">
+<!-- Lucide icons (MIT), inlined so the app works with the Pi offline. -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="m18 9-6-6-6 6"/><path d="M12 3v14"/><path d="M5 21h14"/></symbol>
+</svg>
+
+<div id="app">
+  <header>
+    <nav>
+      <a href="/">Photos</a>
+      <a href="/#favorites">Favorites</a>
+      <a href="/#atlas">Maps</a>
+      <a aria-disabled="true">Videos</a>
+      <a href="/#people">People</a>
+      <a href="/files">Files</a>
+      <a href="/settings" aria-current="page">Settings</a>
+    </nav>
+    <aside><button aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></aside>
+  </header>
+
+  <main id="settings-page" aria-labelledby="settings-title">
+    <div class="files-head">
+      <h1 id="settings-title">Settings</h1>
+    </div>
+
+    <section class="settings-card" aria-labelledby="display-heading">
+      <h2 id="display-heading">Display</h2>
+      <label class="settings-row">
+        <span>Photos per row</span>
+        <select id="columns">
+          <option value="">Auto</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="6">6</option>
+          <option value="8">8</option>
+        </select>
+      </label>
+      <label class="settings-row">
+        <span>Date order</span>
+        <select id="order">
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="settings-card" aria-labelledby="library-heading">
+      <h2 id="library-heading">Library</h2>
+      <div class="settings-actions">
+        <label class="settings-btn primary">
+          <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+          <span>Upload photos</span>
+          <input id="file-input" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif">
+        </label>
+        <button id="trash-btn" class="settings-btn" type="button">Trash</button>
+        <button id="duplicates-btn" class="settings-btn" type="button" hidden>Duplicates</button>
+      </div>
+      <p id="backup" class="settings-note" hidden></p>
+
+      <div id="upload-card" class="settings-upload" aria-live="polite" hidden>
+        <div class="uc-row">
+          <span class="uc-title" id="uc-title"></span>
+          <span class="uc-file" id="uc-file"></span>
+        </div>
+        <div class="uc-track" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="uc-bar">
+          <div class="uc-fill" id="uc-fill"></div>
+        </div>
+        <span class="uc-hint" id="uc-hint">Thumbnails appear as the Pi finishes them. HEIC takes a few seconds each.</span>
+        <button class="uc-dismiss" id="uc-dismiss" type="button" hidden>Dismiss</button>
+      </div>
+    </section>
+
+    <section class="settings-card" id="processing-card" aria-labelledby="jobs-heading">
+      <div class="settings-card-head">
+        <h2 id="jobs-heading">Background jobs</h2>
+        <span id="processing-phase" role="status">Checking…</span>
+      </div>
+      <div id="processing-info"></div>
+      <small class="settings-attr">Offline data adapted from <a href="https://www.geonames.org/" rel="noreferrer" target="_blank">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer" target="_blank">CC BY 4.0</a>) and <a href="https://www.naturalearthdata.com/" rel="noreferrer" target="_blank">Natural Earth</a>.</small>
+    </section>
+  </main>
+
+  <dialog id="trash-dialog" aria-labelledby="trash-title">
+    <div class="dup-head">
+      <h2 id="trash-title">Trash</h2>
+      <div class="trash-head-actions">
+        <button id="trash-empty" type="button" class="people-danger" hidden>Empty Trash</button>
+        <button id="trash-close" type="button">Close</button>
+      </div>
+    </div>
+    <p class="dup-note">Deleted photos stay here until restored or permanently removed.</p>
+    <div id="trash-list"></div>
+  </dialog>
+
+  <dialog id="duplicates-dialog" aria-labelledby="dup-title">
+    <div class="dup-head">
+      <h2 id="dup-title">Possible duplicates</h2>
+      <button id="dup-close" type="button">Close</button>
+    </div>
+    <p class="dup-note">Read-only review. Original files are never removed.</p>
+    <div id="dup-list"></div>
+  </dialog>
+</div>
+
+<script src="/settings.js"></script>
+</body>
+</html>

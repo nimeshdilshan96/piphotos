@@ -105,8 +105,12 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /files", noCache(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, s.Web, "files.html")
 		})))
+		mux.Handle("GET /settings", noCache(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFileFS(w, r, s.Web, "settings.html")
+		})))
 		mux.Handle("GET /app.js", noCache(files))
 		mux.Handle("GET /files.js", noCache(files))
+		mux.Handle("GET /settings.js", noCache(files))
 		mux.Handle("GET /style.css", noCache(files))
 	}
 	return mux

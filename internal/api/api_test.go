@@ -52,11 +52,13 @@ func newEnv(t *testing.T) *env {
 		Thumbs:    th,
 		MaxUpload: 1 << 20,
 		Web: fstest.MapFS{
-			"index.html": {Data: []byte("<!doctype html><title>PiPhotos</title>")},
-			"files.html": {Data: []byte("<!doctype html><title>PiPhotos Files</title>")},
-			"app.js":     {Data: []byte("//js")},
-			"files.js":   {Data: []byte("//filesjs")},
-			"style.css":  {Data: []byte("/*css*/")},
+			"index.html":    {Data: []byte("<!doctype html><title>PiPhotos</title>")},
+			"files.html":    {Data: []byte("<!doctype html><title>PiPhotos Files</title>")},
+			"settings.html": {Data: []byte("<!doctype html><title>PiPhotos Settings</title>")},
+			"app.js":        {Data: []byte("//js")},
+			"files.js":      {Data: []byte("//filesjs")},
+			"settings.js":   {Data: []byte("//settingsjs")},
+			"style.css":     {Data: []byte("/*css*/")},
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 14, 9, 42, 0, 0, time.Local) },
 	}
@@ -962,5 +964,8 @@ func TestStorageEndpoints(t *testing.T) {
 	}
 	if fpage := e.get("/files"); fpage.Code != 200 || !strings.Contains(fpage.Body.String(), "PiPhotos Files") {
 		t.Fatalf("GET /files = %d %s", fpage.Code, fpage.Body.String())
+	}
+	if spage := e.get("/settings"); spage.Code != 200 || !strings.Contains(spage.Body.String(), "PiPhotos Settings") {
+		t.Fatalf("GET /settings = %d %s", spage.Code, spage.Body.String())
 	}
 }

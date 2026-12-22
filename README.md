@@ -221,6 +221,7 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 |---|---|---|
 | GET | `/` | Web app |
 | GET | `/files` | Standalone read-only drive & file tree page |
+| GET | `/settings` | Standalone Settings page (display preferences, Upload, Trash, Duplicates, Background jobs) |
 | GET | `/api/photos` | `{photos: [{id, name, taken, width, height, size, format, thumb, large, original, thumbReady}]}`, newest first. |
 | GET | `/api/photos/{id}/thumb` | Grid JPEG. `Cache-Control: immutable` when `?v=` matches. |
 | GET | `/api/photos/{id}/large` | 1600 px JPEG |
@@ -268,7 +269,7 @@ internal/library     folder scan, in-memory index, ids, format sniffing, EXIF
 internal/storage     read-only drive usage & directory tree scanner for /files
 internal/thumbs      decode, orient, resize, disk cache, worker pool
 internal/api         HTTP handlers, upload, request log
-internal/web         embedded index.html, app.js, files.html, files.js, style.css
+internal/web         embedded index.html, app.js, files.html, files.js, settings.html, settings.js, style.css
 deploy/              systemd unit
 testdata/            HEIC fixtures (see testdata/README.md)
 ```

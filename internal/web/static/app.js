@@ -71,9 +71,7 @@
   let favoritesData={state:'disabled',photos:[]},favoritesRequest=0,favoritesChecked=0,favoritesOnly=false
   const favoriteIds=new Set()
   const selectedIds=new Set()
-  let lastSelectedIndex=-1
-  let dupState='unknown',dupData={state:'disabled',groups:[]},dupRequest=0
-  function refreshAtlas(changed) {
+  let lastSelectedIndex=-1  function refreshAtlas(changed) {
     if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
     mapChecked=Date.now()
     const request=++mapRequest
@@ -217,7 +215,6 @@
       lastSelectedIndex = -1;
       syncSelectionUI();
       await refresh();
-      refreshTrashCount();
       return true;
     } catch (err) {
       alert(err.message || 'Could not move photos to Trash');
@@ -332,30 +329,6 @@
     renderGallery();
   });
 
-  async function refreshDuplicates(force) {
-    if(dupState==='disabled')return
-    if(!force&&dupState!=='unknown')return
-    const request=++dupRequest
-    try {
-      const data=await getJSON('/api/duplicates')
-      if(request!==dupRequest)return
-      dupData=data||{state:'unavailable',groups:[]}
-      dupState=dupData.state||'unavailable'
-    } catch {
-      if(request!==dupRequest)return
-      dupData={state:'unavailable',groups:[]}
-      dupState='unavailable'
-    }
-    const btn=$('duplicates-btn')
-    if(dupState==='ready'){
-      const count=(dupData.groups||[]).length
-      btn.textContent='Duplicates ('+count.toLocaleString()+')'
-      btn.hidden=false
-    }else{
-      btn.hidden=true
-    }
-  }
-
   async function loadPhotos() {
     clearTimeout(state.pollTimer);
     const gallery = $('gallery');
@@ -372,7 +345,6 @@
       refreshTags(!samePhotos);
       refreshPeople(!samePhotos);
       refreshFavorites(!samePhotos);
-      if (!samePhotos || dupState === 'unknown') refreshDuplicates(!samePhotos);
       if (samePhotos) {
         // Keep the grid mounted during polling. Filtered results share these objects.
         incoming.forEach((p, i) => {
@@ -412,118 +384,6 @@
     await loadPhotos();
   }
 
-  async function loadStatus() {
-    try {
-      const s = await getJSON('/api/status');
-      const b = $('backup');
-      if (!s.lastBackup) { b.hidden = true; return; }
-      const d = parseTaken(s.lastBackup);
-      const sameDay = dayKey(d) === dayKey(new Date());
-      b.textContent = 'Last backup ' + (sameDay ? fmtTime.format(d) : fmtShortDate.format(d));
-      b.hidden = false;
-    } catch (_) { /* label stays hidden */ }
-  }
-
-  // Background jobs are read-only on the LAN. Poll only while Settings is open.
-  const preferences = $('preferences');
-  const jobNames = {
-    metadata: 'Photo metadata', exif: 'Photo metadata', preview: 'Previews',
-    location: 'Locations', places: 'Locations', geocode: 'Locations',
-    duplicates: 'Duplicate checks', hash: 'File hashes', fingerprint: 'Fingerprints',
-    tags: 'Photo tags', faces: 'Faces', maintenance: 'Maintenance', backup: 'State backup',
-  };
-  const phases = { disabled: 'Off', daytime: 'Daytime', overnight: 'Overnight', manual: 'Manual run',
-    maintenance: 'Maintenance', paused: 'Paused' };
-  const jobTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-  const jobDate = value => {
-    const d = new Date(value);
-    return value && Number.isFinite(d.getTime()) ? fmtShortDate.format(d) + ', ' + jobTime.format(d) : 'Pending';
-  };
-
-  function showProcessing(status) {
-    const phase = $('processing-phase');
-    const info = $('processing-info');
-    info.replaceChildren();
-    phase.dataset.state = status?.degraded ? 'paused' : status?.phase || '';
-    if (!status || status.degraded || !status.enabled) {
-      phase.textContent = !status ? 'Unavailable' : status.degraded ? 'Needs attention' : 'Off';
-      info.append(el('p', null, !status ? 'Could not load background job status.' :
-        status.degraded ? 'Check the worker configuration and storage on the Pi.' :
-        'Background processing is disabled on this server.'));
-      return;
-    }
-    phase.textContent = phases[status.phase] || 'Active';
-    if (status.pauseReason) info.append(el('p', null, status.pauseReason.replace(/[_-]/g, ' ')));
-    const stats = el('dl');
-    function row(name, value) {
-      const pair = el('div');
-      pair.append(el('dt', null, name), el('dd', null, value));
-      stats.append(pair);
-    }
-    if (status.windowStart && status.windowEnd) {
-      row('Night window', jobTime.format(new Date(status.windowStart)) + ' – ' +
-        jobTime.format(new Date(status.windowEnd)));
-    }
-    row('Last scan', jobDate(status.lastSuccessfulScan));
-    row('Indexed photos', status.activePhotos.toLocaleString());
-    row('Jobs in last hour', status.processedLastHour.toLocaleString());
-    if (status.oldestPendingAt) {
-      const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(status.oldestPendingAt)) / 60000));
-      row('Oldest waiting job', minutes < 1 ? 'Just queued' :
-        minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min');
-    }
-    const runs = Array.isArray(status.recentRuns) && status.recentRuns.length
-      ? status.recentRuns.slice(0, 3)
-      : (status.lastRun ? [status.lastRun] : []);
-    for (const run of runs) {
-      row(run.date, run.completed + ' completed · ' + run.failed + ' failed');
-    }
-    row('State backup', status.backupConfigured ? jobDate(status.backupAt) : 'Not configured');
-    for (const disk of status.storage || []) {
-      const gb = bytes => (bytes / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 });
-      row(disk.volume + ' space', gb(disk.freeBytes) + ' of ' + gb(disk.totalBytes) + ' GB free');
-    }
-    info.append(stats);
-    const groups = new Map();
-    for (const { type, status: state, count } of status.jobs || []) {
-      if (!groups.has(type)) groups.set(type, []);
-      groups.get(type).push(count.toLocaleString() + ' ' + state.replaceAll('_', ' '));
-    }
-    if (!groups.size) {
-      info.append(el('p', null, 'No jobs recorded yet.'));
-      return;
-    }
-    const list = el('ul');
-    for (const [type, counts] of groups) {
-      const item = el('li', null, jobNames[type] || type.replaceAll('_', ' '));
-      item.append(el('span', null, counts.join(' · ')));
-      list.append(item);
-    }
-    info.append(list);
-  }
-
-  let processingTimer, processingRequest;
-  function pollProcessing() {
-    clearTimeout(processingTimer);
-    processingRequest?.abort();
-    if (document.hidden || !preferences.matches(':popover-open')) return;
-    refreshDuplicates(true);
-    refreshTrashCount();
-    const request = processingRequest = new AbortController();
-    fetch('/api/processing/status', { cache: 'no-store', signal: request.signal })
-      .then((res) => { if (!res.ok) throw new Error('Status unavailable'); return res.json(); })
-      .then((status) => {
-        if (!request.signal.aborted) showProcessing(status);
-        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
-      })
-      .catch(() => {
-        if (!request.signal.aborted) showProcessing(null);
-        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
-      });
-  }
-  preferences.addEventListener('toggle', pollProcessing);
-  document.addEventListener('visibilitychange', pollProcessing);
-
   // ---------- Gallery ----------
 
   function showMessage(title, body) {
@@ -536,14 +396,24 @@
   const gallery=$('gallery'),updateAtlas=createAtlas()
   const dateLabel=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric'})
   const mobile=matchMedia('(max-width:760px)')
-  const columns=$('columns')
-  function syncColumns(){
-    if(!gallery.style.getPropertyValue('--columns'))columns.value=mobile.matches?'3':'6'
+  const COL_KEY='piphotos.columns',ORDER_KEY='piphotos.order',VALID_COLS=new Set(['3','4','6','8'])
+  let activeCols=mobile.matches?3:6,orderOldest=false
+  function readDisplayPrefs(){
+    let savedCol='',savedOrder='newest'
+    try{savedCol=localStorage.getItem(COL_KEY)||'';savedOrder=localStorage.getItem(ORDER_KEY)||'newest'}catch{}
+    if(VALID_COLS.has(savedCol)){
+      activeCols=Number(savedCol)
+      gallery.style.setProperty('--columns',savedCol)
+    }else{
+      activeCols=mobile.matches?3:6
+      gallery.style.removeProperty('--columns')
+    }
+    orderOldest=savedOrder==='oldest'
   }
-  syncColumns()
-  mobile.addEventListener('change',syncColumns)
-  columns.onchange=()=>{gallery.style.setProperty('--columns',columns.value);track()}
-  $('order').onchange=renderGallery
+  readDisplayPrefs()
+  mobile.addEventListener('change',()=>{readDisplayPrefs();track()})
+  window.addEventListener('storage',(e)=>{if(e.key===COL_KEY||e.key===ORDER_KEY){readDisplayPrefs();renderGallery()}})
+  window.addEventListener('pageshow',()=>{const prev=orderOldest;readDisplayPrefs();if(prev!==orderOldest)renderGallery();else track()})
   const nav=document.querySelector('nav')
   nav.addEventListener('click',()=>nav.classList.remove('open'))
   nav.querySelector('a').onclick=e=>{
@@ -680,7 +550,7 @@ follow()
     const y=$('products').getBoundingClientRect().bottom-grid.getBoundingClientRect().top
     const row=Math.max(0,Math.floor((y+1)/stride))
     const max=document.documentElement.scrollHeight-innerHeight
-    const i=max>0&&scrollY>=max-1?state.photos.length-1:Math.min(state.photos.length-1,row*Number(columns.value))
+    const i=max>0&&scrollY>=max-1?state.photos.length-1:Math.min(state.photos.length-1,row*activeCols)
     $('products-date').textContent=grid.children[i].dataset.date
     $('products').style.setProperty('--position',100*scrollY/Math.max(1,max)+'%')
   }
@@ -689,7 +559,7 @@ follow()
   function renderGallery(){
     const query=search.value.trim().toLowerCase()
     state.photos=state.source.filter(p=>(!favoritesOnly||favoriteIds.has(p.id))&&(!query||[p.name,p.taken,dateLabel.format(parseTaken(p.taken)),p.format,placeNames.get(p.id),!placeNames.has(p.id)&&(mapData.state==='ready'||mapData.state==='indexing')?'no location':'',...[...(photoTags.get(p.id)||[])],...[...(personNames.get(p.id)||[])]].join(' ').toLowerCase().includes(query)))
-    if($('order').selectedIndex)state.photos.reverse()
+    if(orderOldest)state.photos.reverse()
     $('total').textContent=state.photos.length+(state.photos.length===1?' photo':' photos')
     $('collection').textContent=favoritesOnly?'FAVORITES':'LIBRARY'
     const grid=gallery.querySelector('.grid') || el('div','grid')
@@ -1068,184 +938,6 @@ follow()
     return { open, close, refresh, refreshTags: refreshTagsView, refreshFavorite: refreshFavoriteView };
   })();
 
-  // ---------- Trash ----------
-
-  let trashData = { items: [] };
-  async function refreshTrashCount() {
-    try {
-      const data = await getJSON('/api/trash');
-      trashData = data || { items: [] };
-      const btn = $('trash-btn');
-      if (btn) {
-        const n = (trashData.items || []).length;
-        btn.textContent = n ? 'Trash (' + n.toLocaleString() + ')' : 'Trash';
-      }
-      const emptyBtn = $('trash-empty');
-      if (emptyBtn) emptyBtn.hidden = (trashData.items || []).length === 0;
-    } catch { /* keep last count */ }
-  }
-
-  (() => {
-    const dialog = $('trash-dialog');
-    const btn = $('trash-btn');
-    const list = $('trash-list');
-    const emptyBtn = $('trash-empty');
-    const closeBtn = $('trash-close');
-    if (!dialog || !btn || !list) return;
-
-    function render() {
-      const items = trashData.items || [];
-      if (emptyBtn) emptyBtn.hidden = items.length === 0;
-      if (!items.length) {
-        list.replaceChildren(el('p', 'dup-empty', 'Trash is empty.'));
-        return;
-      }
-      const grid = el('div', 'trash-grid');
-      for (const it of items) {
-        const card = el('div', 'trash-card');
-        const im = el('img');
-        im.alt = '';
-        im.loading = 'lazy';
-        im.src = it.thumb;
-        const actions = el('div', 'trash-actions');
-        const restoreBtn = el('button', null, 'Restore');
-        restoreBtn.type = 'button';
-        restoreBtn.addEventListener('click', async () => {
-          restoreBtn.disabled = true;
-          try {
-            const res = await fetch('/api/trash/' + encodeURIComponent(it.id) + '/restore', { method: 'POST' });
-            if (!res.ok) throw new Error('Restore failed');
-            await Promise.all([refresh(), refreshTrashCount()]);
-            render();
-          } catch (err) {
-            alert(err.message || 'Could not restore photo');
-            restoreBtn.disabled = false;
-          }
-        });
-        const delBtn = el('button', 'trash-del', 'Delete');
-        delBtn.type = 'button';
-        delBtn.addEventListener('click', async () => {
-          if (!confirm('Permanently delete "' + it.name + '"? This cannot be undone.')) return;
-          delBtn.disabled = true;
-          try {
-            const res = await fetch('/api/trash/' + encodeURIComponent(it.id), { method: 'DELETE' });
-            if (!res.ok) throw new Error('Delete failed');
-            await refreshTrashCount();
-            render();
-          } catch (err) {
-            alert(err.message || 'Could not delete photo');
-            delBtn.disabled = false;
-          }
-        });
-        actions.append(restoreBtn, delBtn);
-        card.append(
-          im,
-          el('span', 'dup-card-name', it.name),
-          el('span', 'dup-card-meta', fmtSize(it.size)),
-          actions,
-        );
-        grid.append(card);
-      }
-      list.replaceChildren(grid);
-    }
-
-    btn.addEventListener('click', async () => {
-      preferences.hidePopover?.();
-      list.replaceChildren(el('p', 'dup-empty', 'Loading Trash…'));
-      dialog.showModal();
-      await refreshTrashCount();
-      render();
-    });
-    emptyBtn?.addEventListener('click', async () => {
-      const n = (trashData.items || []).length;
-      if (!n) return;
-      if (!confirm('Permanently delete all ' + n + (n === 1 ? ' item' : ' items') + ' in Trash? This cannot be undone.')) return;
-      emptyBtn.disabled = true;
-      try {
-        const res = await fetch('/api/trash/empty', { method: 'POST' });
-        if (!res.ok) throw new Error('Could not empty Trash');
-        await refreshTrashCount();
-        render();
-      } catch (err) {
-        alert(err.message || 'Could not empty Trash');
-      } finally {
-        emptyBtn.disabled = false;
-      }
-    });
-    closeBtn?.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
-    });
-  })();
-
-
-
-  // ---------- Duplicates (read-only) ----------
-
-  (() => {
-    const dialog = $('duplicates-dialog');
-    const btn = $('duplicates-btn');
-    const list = $('dup-list');
-    const closeBtn = $('dup-close');
-
-    function render() {
-      const groups = dupData.groups || [];
-      if (!groups.length) {
-        list.replaceChildren(el('p', 'dup-empty', 'No duplicate candidates found in this view.'));
-        return;
-      }
-      const byId = new Map(state.source.map((p) => [p.id, p]));
-      const sections = groups.map((g) => {
-        const sec = el('div', 'dup-group');
-        const badge = el('span', 'dup-badge', g.method === 'exact' ? 'Exact copy' : 'Similar');
-        badge.dataset.method = g.method;
-        const row = el('div', 'dup-row');
-        for (const id of g.photos || []) {
-          const p = byId.get(id);
-          const card = el('button', 'dup-card');
-          card.type = 'button';
-          const im = el('img');
-          im.alt = '';
-          im.loading = 'lazy';
-          im.src = p ? p.thumb : '/api/photos/' + encodeURIComponent(id) + '/thumb';
-          const name = el('span', 'dup-card-name', p ? p.name : id);
-          const metaText = p ? [p.width + '×' + p.height, fmtSize(p.size)].join(' · ') : '';
-          const meta = el('span', 'dup-card-meta', metaText);
-          card.append(im, name, meta);
-          card.addEventListener('click', () => {
-            dialog.close();
-            let idx = state.photos.findIndex((item) => item.id === id);
-            if (idx < 0 && byId.has(id)) {
-              placeReturn = null;
-              search.value = '';
-              renderGallery();
-              idx = state.photos.findIndex((item) => item.id === id);
-            }
-            if (idx >= 0) viewer.open(idx, state.tiles.get(id));
-          });
-          row.append(card);
-        }
-        sec.append(badge, row);
-        return sec;
-      });
-      list.replaceChildren(...sections);
-    }
-
-    btn.addEventListener('click', async () => {
-      if (preferences.matches(':popover-open')) preferences.hidePopover();
-      await refreshDuplicates(true);
-      if (dupState !== 'ready') return;
-      render();
-      if (!dialog.open) dialog.showModal();
-    });
-    closeBtn.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
-    });
-  })();
-
-
-
   // ---------- People (opt-in via PIPHOTOS_PEOPLE=true) ----------
 
   (() => {
@@ -1465,82 +1157,6 @@ follow()
     });
   })();
 
-
-  // ---------- Upload ----------
-
-  (() => {
-    const card = $('upload-card');
-    const input = $('file-input');
-    let busy = false;
-
-    function send(file, onProgress) {
-      return new Promise((resolve) => {
-        const xhr = new XMLHttpRequest();
-        const form = new FormData();
-        form.append('file', file, file.name);
-        xhr.open('POST', '/api/upload');
-        xhr.responseType = 'json';
-        xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-        xhr.onload = () => {
-          const body = xhr.response || {};
-          if (xhr.status >= 200 && xhr.status < 300) resolve({ ok: true });
-          else if (xhr.status === 413) resolve({ ok: false, error: 'too large' });
-          else if (xhr.status === 415) resolve({ ok: false, error: 'not a supported image' });
-          else resolve({ ok: false, error: body.error || 'failed (' + xhr.status + ')' });
-        };
-        xhr.onerror = () => resolve({ ok: false, error: 'connection lost' });
-        xhr.send(form);
-      });
-    }
-
-    function setProgress(fraction) {
-      const pct = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
-      $('uc-fill').style.width = pct + '%';
-      $('uc-bar').setAttribute('aria-valuenow', String(pct));
-    }
-
-    async function run(files) {
-      if (busy || !files.length) return;
-      busy = true;
-
-      const total = files.reduce((n, f) => n + f.size, 0) || 1;
-      let done = 0;
-      const failed = [];
-      card.hidden = false;
-      $('uc-dismiss').hidden = true;
-      $('uc-hint').textContent = 'Thumbnails appear as the Pi finishes them. HEIC takes a few seconds each.';
-      setProgress(0);
-
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        $('uc-title').textContent = 'Uploading ' + (i + 1) + ' of ' + files.length;
-        $('uc-file').textContent = f.name + ' · ' + fmtSize(f.size);
-        const res = await send(f, (frac) => setProgress((done + frac * f.size) / total));
-        done += f.size;
-        setProgress(done / total);
-        if (!res.ok) failed.push(f.name + ': ' + res.error);
-        else refresh(); // new photo appears as soon as it is stored
-      }
-
-      busy = false;
-      input.value = '';
-      if (failed.length) {
-        const ok = files.length - failed.length;
-        $('uc-title').textContent = ok + ' of ' + files.length + ' uploaded';
-        $('uc-file').textContent = '';
-        $('uc-hint').textContent = 'Not uploaded — ' + failed.join('; ');
-        $('uc-dismiss').hidden = false;
-      } else {
-        $('uc-title').textContent = 'Uploaded ' + files.length + (files.length === 1 ? ' photo' : ' photos');
-        $('uc-file').textContent = '';
-        setTimeout(() => { if (!busy) card.hidden = true; }, 4000);
-      }
-      refresh();
-    }
-
-    input.addEventListener('change', () => run([...input.files]));
-    $('uc-dismiss').addEventListener('click', () => { card.hidden = true; });
-  })();
 
 // Resolve photo IDs against the current gallery. No original GPS is needed.
 function createAtlas(){
@@ -1929,12 +1545,7 @@ return update
   if (location.hash === '#atlas') {
     history.replaceState(null, '', location.pathname);
     requestAnimationFrame(() => $('leave')?.click());
-  } else if (location.hash === '#settings') {
-    history.replaceState(null, '', location.pathname);
-    requestAnimationFrame(() => $('preferences')?.showPopover?.());
   }
 
   refresh();
-  loadStatus();
-  setInterval(loadStatus, REFRESH_MS);
 })();
