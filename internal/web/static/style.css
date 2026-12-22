@@ -509,8 +509,6 @@ nav>*:hover{color:black}
 }
 
 #gallery{position:relative}
-.map-spotlight{position:absolute;inset:0 auto auto 0;pointer-events:none;background:var(--surface-2);overflow:hidden}
-.map-spotlight img{display:block;width:100%;height:100%;object-fit:cover}
 
 /* Read-only tags inside the viewer */
 .v-tags{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;max-width:min(880px,100%);margin:0 auto;padding:2px 4px}

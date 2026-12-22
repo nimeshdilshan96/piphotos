@@ -14,8 +14,6 @@ Enable both [processing and map sharing](../../README.md#library-processing). Th
 
 Choose Maps or click a header node to expand. Drag to rotate, use the wheel or plus and minus to zoom, and use left and right arrows on the focused canvas to step between photos. Select a node to inspect a photo, date and place. The inspection action returns to the matching gallery tile. To filter by place, type its label in search. Reset restores the default view. Escape closes the expanded map.
 
-## Idle photo
+## Autoplay
 
-On desktop the collapsed header map uses a `2.55×` base zoom, pans between points about every seven seconds, and pulses the active node. Transitions between places draw a glowing `#2A92FE` curved route trace (2 s travel with a bright traveler dot followed by a 1.4 s fade-out) while keeping the destination node pulsing. After five seconds without input at the top of the page, its photo can cover the first two columns and rows. The overlay uses a thumbnail and leaves gallery order, tile count and scroll height intact. It needs enough tiles to reach the second column of row two. Movement, keyboard input or scrolling clears it.
-
-Check with an empty search, the viewer closed, the map visible and the pointer away from nodes. Wait for two selections. Verify the photo changes with the active point and the four tiles reappear when browsing resumes. The expanded map, hidden tabs and reduced motion pause autoplay. The mobile header omits the map and spotlight. Maps still opens separately.
+On desktop the collapsed header map uses a `2.55×` base zoom, pans between points about every seven seconds, and pulses the active node. Transitions between places draw a glowing `#2A92FE` curved route trace (2 s travel with a bright traveler dot followed by a 1.4 s fade-out) while keeping the destination node pulsing. The expanded map, hidden tabs and reduced motion pause autoplay. The mobile header omits the map. Maps still opens separately.

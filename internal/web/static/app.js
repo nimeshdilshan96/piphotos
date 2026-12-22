@@ -1592,43 +1592,7 @@ function arrangePlaces(){
   g.x*=sx;g.y*=sy
  }
 }
-// Cover the first two columns and rows without reordering the gallery.
-const spotlight=document.createElement('div')
-spotlight.className='map-spotlight'
-spotlight.setAttribute('aria-hidden','true')
-let idleTimer,previewPoint
-function resetSpotlight(){
- clearTimeout(idleTimer)
- spotlight.remove()
- previewPoint=null
- idleTimer=setTimeout(showSpotlight,5000)
-}
-function showSpotlight(){
- const point=points[cycle],grid=gallery.firstElementChild
- if(!point||!inView||document.hidden||still.matches||mobile.matches||scrollY>1||
-    hover||drag||dialog.matches(':modal')||!document.getElementById('viewer').hidden||
-    search.value||search===document.activeElement||gallery.contains(document.activeElement)||
-    document.querySelector('#settings[aria-expanded=true]')||!grid?.classList.contains('grid'))return
- const end=grid.children[Number(columns.value)+1]
- if(!end||end.offsetTop===grid.firstChild.offsetTop||!point.img.src)return
- const start=grid.firstChild.getBoundingClientRect(),last=end.getBoundingClientRect()
- const img=new Image()
- previewPoint=point
- img.onload=()=>{
-  if(previewPoint!==point||img.naturalWidth<=1)return
-  spotlight.style.width=last.right-start.left+'px'
-  spotlight.style.height=last.bottom-start.top+'px'
-  spotlight.replaceChildren(img)
-  gallery.append(spotlight)
-  img.animate([{opacity:0},{opacity:1}],{duration:400})
- }
- img.src=point.img.src
-}
-for(const event of ['pointermove','pointerdown','keydown','wheel','scroll','resize','focusin','input']){
- window.addEventListener(event,resetSpotlight,{passive:true})
-}
 function update(cards,data){
- resetSpotlight()
  points.length=groups.length=links.length=all.length=0
  cycle=elapsed=0
  hover=selected=null
@@ -1904,7 +1868,6 @@ function orbit(t){
  if(points.length&&elapsed>=7){
   flyFromPoint=points[cycle]||null;flyFromX=panX;flyFromY=panY;flyT=still.matches?1.7:0
   cycle=(cycle+1)%points.length;elapsed=0
-  if(previewPoint)showSpotlight()
  }
  const before=phase
  phase+=dt*.32
@@ -1913,7 +1876,6 @@ function orbit(t){
  draw(dt)
 }
 function autoplay(){
- resetSpotlight()
  cancelAnimationFrame(frame)
  if(inView&&!document.hidden&&!still.matches&&!dialog.matches(':modal'))frame=requestAnimationFrame(orbit)
 }
