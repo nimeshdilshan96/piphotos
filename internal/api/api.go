@@ -102,14 +102,13 @@ func (s *Server) Handler() http.Handler {
 	if s.Web != nil {
 		files := http.FileServerFS(s.Web)
 		mux.Handle("GET /{$}", noCache(files))
-		mux.Handle("GET /files", noCache(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.ServeFileFS(w, r, s.Web, "files.html")
-		})))
+		mux.HandleFunc("GET /files", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/settings#files", http.StatusFound)
+		})
 		mux.Handle("GET /settings", noCache(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, s.Web, "settings.html")
 		})))
 		mux.Handle("GET /app.js", noCache(files))
-		mux.Handle("GET /files.js", noCache(files))
 		mux.Handle("GET /settings.js", noCache(files))
 		mux.Handle("GET /style.css", noCache(files))
 	}

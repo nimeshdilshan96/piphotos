@@ -71,7 +71,8 @@
   let favoritesData={state:'disabled',photos:[]},favoritesRequest=0,favoritesChecked=0,favoritesOnly=false
   const favoriteIds=new Set()
   const selectedIds=new Set()
-  let lastSelectedIndex=-1  function refreshAtlas(changed) {
+  let lastSelectedIndex=-1
+  function refreshAtlas(changed) {
     if(!changed&&Date.now()-mapChecked<REFRESH_MS-1000)return
     mapChecked=Date.now()
     const request=++mapRequest
@@ -127,13 +128,7 @@
       try { data=await getJSON('/api/people') }
       catch { data={state:'unavailable',people:[]} }
       if(request!==peopleRequest)return
-      const navLink=$('people-nav')
-      if(data.state==='ready'){
-        navLink.removeAttribute('aria-disabled')
-        if(!searchHints.includes('people'))searchHints.push('people')
-      }else{
-        navLink.setAttribute('aria-disabled','true')
-      }
+      if(data.state==='ready'&&!searchHints.includes('people'))searchHints.push('people')
       const same=JSON.stringify(data)===JSON.stringify(peopleData)
       peopleData=data
       if(same)return
@@ -938,225 +933,6 @@ follow()
     return { open, close, refresh, refreshTags: refreshTagsView, refreshFavorite: refreshFavoriteView };
   })();
 
-  // ---------- People (opt-in via PIPHOTOS_PEOPLE=true) ----------
-
-  (() => {
-    const dialog = $('people-dialog');
-    const navLink = $('people-nav');
-    const listBox = $('people-list');
-    const detailBox = $('people-detail');
-    const closeBtn = $('people-close');
-    const purgeBtn = $('people-purge');
-    let activePersonId = 0;
-
-    async function postJSON(url, body) {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body || {}),
-      });
-      if (!res.ok) throw new Error('Request failed');
-      return res.json();
-    }
-
-    async function reloadAll(showDetailId) {
-      peopleChecked = 0;
-      const data = await getJSON('/api/people');
-      peopleData = data || { state: 'unavailable', people: [] };
-      personNames.clear();
-      for (const pe of peopleData.people || []) {
-        if (!pe.name) continue;
-        for (const id of pe.photos || []) {
-          let set = personNames.get(id);
-          if (!set) { set = new Set(); personNames.set(id, set); }
-          set.add(pe.name);
-        }
-      }
-      renderGallery();
-      if (showDetailId) await openDetail(showDetailId);
-      else renderList();
-    }
-
-    function renderList() {
-      activePersonId = 0;
-      detailBox.hidden = true;
-      detailBox.replaceChildren();
-      listBox.hidden = false;
-      const people = peopleData.people || [];
-      if (!people.length) {
-        listBox.replaceChildren(el('p', 'dup-empty', 'No people detected yet in this view.'));
-        return;
-      }
-      const grid = el('div', 'people-grid');
-      for (const pe of people) {
-        const card = el('button', 'person-card');
-        card.type = 'button';
-        const im = el('img');
-        im.alt = '';
-        im.loading = 'lazy';
-        im.src = '/api/faces/' + encodeURIComponent(pe.coverFace) + '/crop';
-        card.append(
-          im,
-          el('span', 'person-name', pe.name || 'Unnamed'),
-          el('span', 'person-count', pe.count + (pe.count === 1 ? ' photo' : ' photos')),
-        );
-        card.addEventListener('click', () => openDetail(pe.id));
-        grid.append(card);
-      }
-      listBox.replaceChildren(grid);
-    }
-
-    async function openDetail(personId) {
-      activePersonId = personId;
-      let detail;
-      try {
-        detail = await getJSON('/api/people/' + encodeURIComponent(personId));
-      } catch {
-        renderList();
-        return;
-      }
-      listBox.hidden = true;
-      detailBox.hidden = false;
-
-      const topBar = el('div', 'people-bar');
-      const backBtn = el('button', null, '← All people');
-      backBtn.type = 'button';
-      backBtn.addEventListener('click', renderList);
-      topBar.append(backBtn);
-
-      if (detail.name) {
-        const filterBtn = el('button', null, 'Show in Photos');
-        filterBtn.type = 'button';
-        filterBtn.addEventListener('click', () => {
-          search.value = detail.name;
-          dialog.close();
-          renderGallery();
-          window.scrollTo(0, 0);
-        });
-        topBar.append(filterBtn);
-      }
-
-      const renameForm = el('form', 'people-bar');
-      const nameInput = el('input');
-      nameInput.type = 'text';
-      nameInput.maxLength = 64;
-      nameInput.placeholder = 'Name this person';
-      nameInput.value = detail.name || '';
-      nameInput.setAttribute('aria-label', 'Person name');
-      const saveBtn = el('button', null, 'Save name');
-      saveBtn.type = 'submit';
-      renameForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        await postJSON('/api/people/' + encodeURIComponent(personId), { action: 'rename', name: nameInput.value.trim() });
-        await reloadAll(personId);
-      });
-      renameForm.append(nameInput, saveBtn);
-
-      const actionBar = el('div', 'people-bar');
-      const others = (peopleData.people || []).filter((p) => p.id !== personId);
-      if (others.length) {
-        const sel = el('select');
-        sel.setAttribute('aria-label', 'Merge into person');
-        for (const o of others) {
-          const opt = el('option', null, (o.name || 'Unnamed') + ' (' + o.count + ')');
-          opt.value = String(o.id);
-          sel.append(opt);
-        }
-        const mergeBtn = el('button', null, 'Merge into');
-        mergeBtn.type = 'button';
-        mergeBtn.addEventListener('click', async () => {
-          const targetId = Number(sel.value);
-          if (!targetId) return;
-          await postJSON('/api/people/' + encodeURIComponent(personId), { action: 'merge', targetId });
-          await reloadAll(targetId);
-        });
-        actionBar.append(sel, mergeBtn);
-      }
-      const forgetBtn = el('button', 'people-danger', 'Forget person');
-      forgetBtn.type = 'button';
-      forgetBtn.addEventListener('click', async () => {
-        await postJSON('/api/people/' + encodeURIComponent(personId), { action: 'forget' });
-        await reloadAll(0);
-      });
-      actionBar.append(forgetBtn);
-
-      const grid = el('div', 'people-faces');
-      const byId = new Map(state.source.map((p) => [p.id, p]));
-      for (const face of detail.faces || []) {
-        const card = el('div', 'face-card');
-        const im = el('img');
-        im.alt = '';
-        im.loading = 'lazy';
-        im.src = '/api/faces/' + encodeURIComponent(face.id) + '/crop';
-        im.addEventListener('click', () => {
-          const p = byId.get(face.photo);
-          if (!p) return;
-          dialog.close();
-          let idx = state.photos.findIndex((item) => item.id === face.photo);
-          if (idx < 0) {
-            placeReturn = null;
-            search.value = '';
-            renderGallery();
-            idx = state.photos.findIndex((item) => item.id === face.photo);
-          }
-          if (idx >= 0) viewer.open(idx, state.tiles.get(face.photo));
-        });
-        const actions = el('div', 'face-actions');
-        if (face.status !== 'confirmed') {
-          const cBtn = el('button', null, '✓');
-          cBtn.type = 'button';
-          cBtn.setAttribute('aria-label', 'Confirm face');
-          cBtn.addEventListener('click', async () => {
-            await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'confirm' });
-            await reloadAll(personId);
-          });
-          actions.append(cBtn);
-        }
-        const rBtn = el('button', null, 'Reject');
-        rBtn.type = 'button';
-        rBtn.addEventListener('click', async () => {
-          await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'reject' });
-          await reloadAll(personId);
-        });
-        const sBtn = el('button', null, 'Split');
-        sBtn.type = 'button';
-        sBtn.addEventListener('click', async () => {
-          await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'split' });
-          await reloadAll(personId);
-        });
-        const eBtn = el('button', null, 'Exclude');
-        eBtn.type = 'button';
-        eBtn.addEventListener('click', async () => {
-          await postJSON('/api/faces/' + encodeURIComponent(face.id), { action: 'exclude' });
-          await reloadAll(personId);
-        });
-        actions.append(rBtn, sBtn, eBtn);
-        card.append(im, actions);
-        grid.append(card);
-      }
-
-      detailBox.replaceChildren(topBar, renameForm, actionBar, grid);
-    }
-
-    navLink.addEventListener('click', async (e) => {
-      e.preventDefault();
-      if (navLink.getAttribute('aria-disabled') === 'true') return;
-      nav.classList.remove('open');
-      try {
-        await reloadAll(0);
-        if (!dialog.open) dialog.showModal();
-      } catch { /* ignore when unavailable */ }
-    });
-    closeBtn.addEventListener('click', () => dialog.close());
-    purgeBtn.addEventListener('click', async () => {
-      await postJSON('/api/people/purge', {});
-      await reloadAll(0);
-    });
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
-    });
-  })();
-
 
 // Resolve photo IDs against the current gallery. No original GPS is needed.
 function createAtlas(){
@@ -1542,6 +1318,11 @@ return update
     }
   });
 
+  const searchMatch = /^#search=(.+)$/.exec(location.hash);
+  if (searchMatch) {
+    search.value = decodeURIComponent(searchMatch[1]);
+    history.replaceState(null, '', location.pathname);
+  }
   if (location.hash === '#atlas') {
     history.replaceState(null, '', location.pathname);
     requestAnimationFrame(() => $('leave')?.click());

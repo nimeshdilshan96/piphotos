@@ -23,7 +23,7 @@
 </svg>
 
 <div id="app">
-  <header><nav><a href="#products">Photos</a><a id="favorites-nav" href="#favorites" aria-disabled="true">Favorites</a><a href="#atlas">Maps</a><a aria-disabled="true">Videos</a><a id="people-nav" href="#people" aria-disabled="true">People</a><a id="files-nav" href="/files">Files</a><a id="settings-nav" href="/settings">Settings</a></nav><aside><button aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></aside></header>
+  <header><nav><a href="#products">Photos</a><a id="favorites-nav" href="#favorites" aria-disabled="true">Favorites</a><a href="#atlas">Maps</a><a aria-disabled="true">Videos</a><a id="settings-nav" href="/settings">Settings</a></nav><aside><button aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></aside></header>
 <main><div class="hero"><div><div class="row"><b><span id="collection">LIBRARY</span></b><span id="total"></span></div><section><h1><span>PiPhotos</span></h1></section>
 <div class="actions"><input type="search" class="search-pill" placeholder="Search photos" aria-label="Search photos"><button id="pip" aria-label="Pip, your photo companion" title="Say hello to Pip">
 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="3 3 66 66" shape-rendering="geometricPrecision">
@@ -43,18 +43,6 @@
 <div class="inspect" hidden><img alt=""><div><span></span><small></small><div class="inspect-actions"><button type="button" data-action="show">Show in Photos ↗</button><button type="button" data-action="filter">Filter place</button></div></div></div>
 
 </dialog></div><h2 id="products"><span id="products-date"></span><button id="select-delete" class="date-delete" type="button" hidden aria-label="Delete selected photos" title="Move selected photos to Trash"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span id="select-count"></span></button></h2><div id="gallery" aria-live="polite" aria-busy="true"></div></main>
-<dialog id="people-dialog" aria-labelledby="people-title">
-  <div class="dup-head">
-    <h2 id="people-title">People</h2>
-    <button id="people-close" type="button">Close</button>
-  </div>
-  <div id="people-list"></div>
-  <div id="people-detail" hidden></div>
-  <div class="people-footer">
-    <small>Face vectors stay private in local SQLite. Purging removes stored faces, links, and names (existing state backups retain earlier copies until overwritten).</small>
-    <button id="people-purge" type="button" class="people-danger">Purge face data</button>
-  </div>
-</dialog>
 </div>
 
 <div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-labelledby="v-name" hidden>

@@ -1,6 +1,6 @@
 # Gallery and navigation
 
-**Browse.** The default grid shows six photos per row on desktop and three at widths up to 760 px. The standalone **Settings** page (`/settings`) offers Auto, 3, 4, 6 and 8 columns and date order (persisted in `localStorage`). A manual selection overrides the responsive default. Square corners and 3:4 crops keep rows aligned. Open a tile to see the [full frame](02-photo-viewer.md).
+**Browse.** The default grid shows six photos per row on desktop and three at widths up to 760 px. **Settings → General** (`/settings`) offers Auto, 3, 4, 6 and 8 columns and date order (persisted in `localStorage`). A manual selection overrides the responsive default. Square corners and 3:4 crops keep rows aligned. Open a tile to see the [full frame](02-photo-viewer.md).
 
 **Scroll.** The title, search and Pip dock as the heading reaches the top on desktop. Narrow layouts use a menu. On phones the controls dock as soon as scrolling begins and the header map stays hidden. The sticky date tracks the visible row and the highlighted divider segment follows scroll progress.
 
@@ -14,7 +14,7 @@ When durable processing is enabled, each tile shows a subtle white-outlined hear
 
 Hovering a tile shows a subtle top dark gradient and a compact circular checkmark (`19 px`) in the top-left corner. Tiles isolate their stacking context (`isolation: isolate`) so overlays stay cleanly behind the sticky date bar (`#products`, `z-index: 3`). Clicking a checkmark enters selection mode (further tile clicks toggle selection, `Shift+click` selects a range, and `Escape` clears selection).
 
-When one or more photos are selected, a single blue Trash icon button (`#2a92fe`) with the selected count appears on the right edge of the sticky date bar aligned with the photo grid. Clicking it moves the selected photos in one click to a hidden `<photos>/.trash/` folder ignored by library scans. **Settings → Trash (`Trash (N)`)** opens a dialog with upright previews (including HEIC), **Restore** (non-clobbering rename back into the original folder), permanent **Delete**, and **Empty Trash** (both permanent actions ask for confirmation).
+When one or more photos are selected, a single blue Trash icon button (`#2a92fe`) with the selected count appears on the right edge of the sticky date bar aligned with the photo grid. Clicking it moves the selected photos in one click to a hidden `<photos>/.trash/` folder ignored by library scans. **Settings → Trash** (`/settings#trash`) displays upright previews (including HEIC), **Restore** (non-clobbering rename back into the original folder), permanent **Delete**, and **Empty Trash** (both permanent actions ask for confirmation).
 
 Database state stays in sync with Trash actions:
 
@@ -22,14 +22,16 @@ Database state stays in sync with Trash actions:
 - **Restore** (`POST /api/trash/{id}/restore`) moves the file back into its original folder (non-clobbering rename); the library index clears `missing_at` so all previously saved metadata, favorites, tags, and people links return automatically.
 - **Permanent Delete** (`DELETE /api/trash/{id}`) and **Empty Trash** (`POST /api/trash/empty`) remove the file(s) from disk and immediately purge their SQLite records (`DeletePhotos`): deleting `photos` (cascading via `ON DELETE CASCADE` to `photo_metadata`, `photo_places`, `duplicates`, `annotations`, `jobs`, `faces`, and `face_rejections`), deleting `observations`, removing any `people` rows left with zero faces, and updating `people.cover_face` on surviving people whose cover face was deleted.
 
-## Files (Drive browser)
+## Settings hub & Files browser
 
-The **Files** navigation tab opens a dedicated read-only page at `/files` ([files.html](../../internal/web/static/files.html), [files.js](../../internal/web/static/files.js)) rooted at `PIPHOTOS_STORAGE_ROOT` (flag `-storage-root`; defaults to `PIPHOTOS_DIR`). It queries `GET /api/storage` (cached for 30 s, `?refresh=1` to rescan) and `GET /api/storage/dir?path=...` to display:
+**Settings** (`/settings`) uses a warm-monochrome two-column layout (`#F8F8F6` background, `#FDFDFC` `28 px`-rounded elevated panel, `#0A0A0A` active pills/chips/action buttons) with a sticky left sidebar synced to URL hashes:
 
-- A compact **available space** summary at the top showing free, used, and total capacity with a single slim progress bar.
-- A **connector-line file structure tree** in monospace with soft folder/file icons, subtle right-aligned sizes, and lock notes for unreadable directories. Expanding a folder lazily loads its files inline (showing `… and N more files` if truncated at 200). Indexed library photos link directly to `/#photo=...`.
-
-Symlinks are skipped and directory listing enforces strict relative path validation so browsing cannot escape the configured root.
+- **General** (`#general`) — `Photos per row` (`Auto`, `3`, `4`, `6`, `8`) and `Date order` chips saved in `localStorage`, plus **Upload photos**.
+- **Files** (`#files`, with `GET /files` redirecting to `/settings#files`) — read-only drive view rooted at `PIPHOTOS_STORAGE_ROOT` (flag `-storage-root`; defaults to `PIPHOTOS_DIR`). Queries `GET /api/storage` (cached 30 s, `?refresh=1` to rescan) and `GET /api/storage/dir?path=...` to show a compact available-space bar and a warm-monochrome monospace connector-line tree (lazy inline file listing, file counts, direct `/#photo=...` links, and restricted badges). Symlinks are skipped and path traversal is rejected.
+- **People** (`#people`, shown when `PIPHOTOS_PEOPLE=true`) — avatar grid and inline detail view (rename, merge, forget, confirm/reject/split/exclude faces, `Show in Photos` via `/#search=...`, and `Purge face data`).
+- **Trash** (`#trash`) — soft-deleted photo cards with upright previews, **Restore**, **Delete**, and **Empty Trash**.
+- **Duplicates** (`#duplicates`, shown when `PIPHOTOS_DUPLICATES=true`) — read-only exact-copy and similar-photo groups linking to `/#photo=...`.
+- **Background jobs** (`#jobs`) — live phase badge, worker metrics, disk usage, and per-job status cards polled every 15 s while visible.
 
 ## Keeping the scroll position
 

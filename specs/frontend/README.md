@@ -9,7 +9,7 @@ The Go binary embeds [HTML](../../internal/web/static/index.html), [CSS](../../i
 | [Location map](03-location-map.md) | Graph, labels, interaction and autoplay |
 | [Pip](04-pip-companion.md) | Pointer tracking, idle animation and motion preferences |
 
-Photos, Favorites, Maps, People (opt-in via `PIPHOTOS_PEOPLE=true`), Files (`/files`), and Settings (`/settings`) have working controls. Videos remains a placeholder. Settings (`/settings`) includes display preferences (`localStorage`), Upload, Trash, Duplicates (opt-in via `PIPHOTOS_DUPLICATES=true`), and aggregate worker progress. Access to the gallery also grants access to original downloads, favorites, and Trash. Keep the service on a trusted network.
+The top navigation bar contains **Photos**, **Favorites**, **Maps**, **Videos** (placeholder), and **Settings** (`/settings`). The unified warm-monochrome **Settings** hub provides a sticky left sidebar for **General** (`localStorage` display chips and Upload), **Files** (read-only drive space bar and connector-line tree), **People** (opt-in via `PIPHOTOS_PEOPLE=true`), **Trash**, **Duplicates** (opt-in via `PIPHOTOS_DUPLICATES=true`), and **Background jobs**. Access to the gallery also grants access to original downloads, favorites, and Trash. Keep the service on a trusted network.
 
 ## Release checks
 

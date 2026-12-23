@@ -53,10 +53,8 @@ func newEnv(t *testing.T) *env {
 		MaxUpload: 1 << 20,
 		Web: fstest.MapFS{
 			"index.html":    {Data: []byte("<!doctype html><title>PiPhotos</title>")},
-			"files.html":    {Data: []byte("<!doctype html><title>PiPhotos Files</title>")},
 			"settings.html": {Data: []byte("<!doctype html><title>PiPhotos Settings</title>")},
 			"app.js":        {Data: []byte("//js")},
-			"files.js":      {Data: []byte("//filesjs")},
 			"settings.js":   {Data: []byte("//settingsjs")},
 			"style.css":     {Data: []byte("/*css*/")},
 		},
@@ -962,8 +960,8 @@ func TestStorageEndpoints(t *testing.T) {
 	if missing := e.get("/api/storage/dir?path=does-not-exist-xyz"); missing.Code != 404 {
 		t.Fatalf("missing status = %d, want 404", missing.Code)
 	}
-	if fpage := e.get("/files"); fpage.Code != 200 || !strings.Contains(fpage.Body.String(), "PiPhotos Files") {
-		t.Fatalf("GET /files = %d %s", fpage.Code, fpage.Body.String())
+	if fpage := e.get("/files"); fpage.Code != http.StatusFound || fpage.Header().Get("Location") != "/settings#files" {
+		t.Fatalf("GET /files = %d loc=%q, want 302 /settings#files", fpage.Code, fpage.Header().Get("Location"))
 	}
 	if spage := e.get("/settings"); spage.Code != 200 || !strings.Contains(spage.Body.String(), "PiPhotos Settings") {
 		t.Fatalf("GET /settings = %d %s", spage.Code, spage.Body.String())

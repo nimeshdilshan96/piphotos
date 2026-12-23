@@ -79,7 +79,7 @@ sudo systemctl restart piphotos
 | Flag | Env | Default | Meaning |
 |---|---|---|---|
 | `-photos` | `PIPHOTOS_DIR` | `./photos` | Folder of originals (scanned recursively). |
-| `-storage-root` | `PIPHOTOS_STORAGE_ROOT` | `PIPHOTOS_DIR` | Root directory shown on the read-only `/files` page. |
+| `-storage-root` | `PIPHOTOS_STORAGE_ROOT` | `PIPHOTOS_DIR` | Root directory shown in the read-only **Settings → Files** tab. |
 | `-cache` | `PIPHOTOS_CACHE` | `./cache` | Thumbnail cache. Safe to delete. |
 | `-addr` | `PIPHOTOS_ADDR` | `:8080` | Listen address. If you change the port, also set `PIPHOTOS_HEALTH_URL` and pass `PORT=` to `make deploy`. |
 | `-max-upload-mb` | `PIPHOTOS_MAX_UPLOAD_MB` | `50` | Per-file upload limit. |
@@ -220,8 +220,8 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 | Method | Path | |
 |---|---|---|
 | GET | `/` | Web app |
-| GET | `/files` | Standalone read-only drive & file tree page |
-| GET | `/settings` | Standalone Settings page (display preferences, Upload, Trash, Duplicates, Background jobs) |
+| GET | `/files` | Redirects (`302`) to `/settings#files` |
+| GET | `/settings` | Unified Settings hub (sidebar tabs: General, Files, People, Trash, Duplicates, Background jobs) |
 | GET | `/api/photos` | `{photos: [{id, name, taken, width, height, size, format, thumb, large, original, thumbReady}]}`, newest first. |
 | GET | `/api/photos/{id}/thumb` | Grid JPEG. `Cache-Control: immutable` when `?v=` matches. |
 | GET | `/api/photos/{id}/large` | 1600 px JPEG |
@@ -269,7 +269,7 @@ internal/library     folder scan, in-memory index, ids, format sniffing, EXIF
 internal/storage     read-only drive usage & directory tree scanner for /files
 internal/thumbs      decode, orient, resize, disk cache, worker pool
 internal/api         HTTP handlers, upload, request log
-internal/web         embedded index.html, app.js, files.html, files.js, settings.html, settings.js, style.css
+internal/web         embedded index.html, app.js, settings.html, settings.js, style.css
 deploy/              systemd unit
 testdata/            HEIC fixtures (see testdata/README.md)
 ```
