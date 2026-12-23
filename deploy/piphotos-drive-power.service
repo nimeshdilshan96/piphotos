@@ -1,0 +1,13 @@
+[Unit]
+Description=PiPhotos zero-wake NAS drive power monitor
+After=local-fs.target
+
+[Service]
+Type=simple
+Nice=19
+ExecStart=/usr/local/sbin/piphotos-drive-power.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

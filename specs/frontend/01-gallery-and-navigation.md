@@ -1,6 +1,6 @@
 # Gallery and navigation
 
-**Browse.** The default grid shows six photos per row on desktop and three at widths up to 760 px. **Settings → General** (`/settings`) offers Auto, 3, 4, 6 and 8 columns and date order (persisted in `localStorage`). A manual selection overrides the responsive default. Square corners and 3:4 crops keep rows aligned. Open a tile to see the [full frame](02-photo-viewer.md).
+**Browse.** The default grid shows six photos per row on desktop and three at widths up to 760 px. **Settings → General** (`/settings`) offers Auto, 3, 4, 6 and 8 columns and date order (persisted in `localStorage`). A manual selection overrides the responsive default. Square corners and 3:4 crops keep rows aligned. Open a tile to see the [full frame](02-photo-viewer.md). When `piphotos-drive-power.service` writes `drive-power.json` in `PIPHOTOS_STATE`, the homepage displays compact live status labels (`<drive> - awake`, `sleeping`, or `offline`) directly under the `LIBRARY | <count>` row by polling `GET /api/drives/power` every 5 s without waking idle drives.
 
 **Scroll.** The title, search and Pip dock as the heading reaches the top on desktop. Narrow layouts use a menu. On phones the controls dock as soon as scrolling begins and the header map stays hidden. The sticky date tracks the visible row and the highlighted divider segment follows scroll progress.
 

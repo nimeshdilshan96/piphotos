@@ -1328,5 +1328,45 @@ return update
     requestAnimationFrame(() => $('leave')?.click());
   }
 
+  let driveTimer = null;
+  function renderDrivePower(drives) {
+    const box = $('drive-status');
+    if (!box) return;
+    if (!Array.isArray(drives) || !drives.length) {
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    const items = drives.map((d) => {
+      const row = el('div', 'drive-pill');
+      const st = d.state || 'offline';
+      row.dataset.state = st;
+      const dot = el('span', 'drive-dot');
+      dot.setAttribute('aria-hidden', 'true');
+      row.append(dot, el('span', null, d.name + ' - ' + st));
+      return row;
+    });
+    box.replaceChildren(...items);
+    box.hidden = false;
+  }
+
+  async function pollDrivePower() {
+    clearTimeout(driveTimer);
+    if (document.hidden) return;
+    try {
+      const res = await fetch('/api/drives/power', { cache: 'no-store' });
+      if (!res.ok) throw new Error('unavailable');
+      const data = await res.json();
+      renderDrivePower(data.drives);
+    } catch {
+      renderDrivePower([]);
+    }
+    if (!document.hidden) driveTimer = setTimeout(pollDrivePower, 5000);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pollDrivePower();
+  });
+
   refresh();
+  pollDrivePower();
 })();

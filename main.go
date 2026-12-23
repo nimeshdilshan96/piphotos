@@ -3,13 +3,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"sync/atomic"
@@ -161,12 +164,14 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 		lib.OnScan(th.Pregen)
 	}
 
+	stateDir := envOr("PIPHOTOS_STATE", "/var/lib/piphotos/state")
 	srv := &api.Server{
 		Lib:              lib,
 		Thumbs:           th,
 		MaxUpload:        maxUpload,
 		BackupStamp:      backupStamp,
 		ProcessingStatus: processingStatus,
+		DrivePower:       func() []api.DrivePowerStatus { return readDrivePower(stateDir) },
 		Web:              web.FS,
 	}
 	browseRoot := storageRoot
@@ -214,7 +219,7 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 	})
 	activityMiddleware := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/healthz" {
+			if r.URL.Path != "/healthz" && r.URL.Path != "/api/drives/power" {
 				now := time.Now().UnixNano()
 				prev := lastActivity.Swap(now)
 				if time.Duration(now-prev) >= idleRescanAfter {
@@ -263,4 +268,30 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 		}
 	}
 	return nil
+}
+
+func readDrivePower(stateDir string) []api.DrivePowerStatus {
+	if stateDir == "" {
+		return nil
+	}
+	f, err := os.Open(filepath.Join(stateDir, "drive-power.json"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 16<<10))
+	if err != nil {
+		return nil
+	}
+	var payload struct {
+		UpdatedAt time.Time              `json:"updatedAt"`
+		Drives    []api.DrivePowerStatus `json:"drives"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil
+	}
+	if payload.UpdatedAt.IsZero() || time.Since(payload.UpdatedAt) > 60*time.Second {
+		return nil
+	}
+	return payload.Drives
 }

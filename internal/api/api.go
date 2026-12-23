@@ -52,6 +52,7 @@ type Server struct {
 	SetFavorite      func(context.Context, *library.Photo, bool) (bool, error)
 	OnTrash          func(context.Context, []string) error
 	OnPurgeTrash     func(context.Context, []string) error
+	DrivePower       func() []DrivePowerStatus
 	Storage          *storage.Scanner
 	// Web is the embedded front end, served at /.
 	Web fs.FS
@@ -72,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 		w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("GET /api/status", s.status)
+	mux.HandleFunc("GET /api/drives/power", s.drivePower)
 	mux.HandleFunc("GET /api/processing/status", s.processingStatus)
 	mux.HandleFunc("GET /api/map", s.locationMap)
 	mux.HandleFunc("GET /api/tags", s.tags)
@@ -160,6 +162,25 @@ func (s *Server) photoJSON(p *library.Photo) photoJSON {
 		Original:   base + "/original",
 		ThumbReady: s.Thumbs.Ready(p, thumbs.Small),
 	}
+}
+
+// DrivePowerStatus describes the power state of a monitored NAS drive.
+type DrivePowerStatus struct {
+	Name  string `json:"name"`
+	State string `json:"state"` // "awake", "sleeping", or "offline"
+}
+
+func (s *Server) drivePower(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	drives := []DrivePowerStatus{}
+	if s.DrivePower != nil {
+		if got := s.DrivePower(); len(got) > 0 {
+			drives = got
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Drives []DrivePowerStatus `json:"drives"`
+	}{Drives: drives})
 }
 
 func (s *Server) processingStatus(w http.ResponseWriter, r *http.Request) {
