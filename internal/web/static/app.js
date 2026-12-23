@@ -1341,9 +1341,15 @@ return update
       const row = el('div', 'drive-pill');
       const st = d.state || 'offline';
       row.dataset.state = st;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'drive-ico');
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', '#i-database');
+      svg.append(use);
       const dot = el('span', 'drive-dot');
       dot.setAttribute('aria-hidden', 'true');
-      row.append(dot, el('span', null, d.name + ' - ' + st));
+      row.append(svg, dot, el('span', null, d.name + ' - ' + st));
       return row;
     });
     box.replaceChildren(...items);

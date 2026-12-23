@@ -530,8 +530,10 @@ header nav a[aria-current="page"]{font-weight:600;text-decoration:underline;text
 .drive-status{display:flex;flex-direction:column;gap:2px;margin:8px 0 -10px;font-size:12px;line-height:18px;color:#818187;font-variant-numeric:tabular-nums}
 .drive-status[hidden]{display:none}
 .drive-pill{display:inline-flex;align-items:center;gap:6px}
-.drive-dot{width:6px;height:6px;border-radius:50%;flex:none;background:#b5b5ba}
+.drive-ico{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.drive-dot{width:5px;height:5px;border-radius:50%;flex:none;background:#b5b5ba;margin-left:-1px}
 .drive-pill[data-state="awake"] .drive-dot{background:#22a06b}
+.drive-pill[data-state="sleeping"]{opacity:.78}
 .drive-pill[data-state="sleeping"] .drive-dot{background:#b5b5ba}
 .drive-pill[data-state="offline"] .drive-dot{background:#d97706}
 
