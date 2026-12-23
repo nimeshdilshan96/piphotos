@@ -540,7 +540,9 @@ body.gs-body header.gs-header nav a[aria-disabled="true"]{opacity:.38;pointer-ev
 
 /* Left sticky sidebar */
 .gs-sidebar{position:sticky;top:96px;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:22px}
+.gs-callouts{width:100%;display:flex;flex-direction:column;gap:10px}
 .gs-callout{width:100%;padding:16px 18px;border-radius:16px;background:rgba(10,10,10,.045);display:flex;flex-direction:column;gap:5px;font-variant-numeric:tabular-nums;text-align:left}
+.gs-callout[hidden]{display:none}
 .gs-callout strong{font-size:13px;font-weight:600;color:#0a0a0a}
 .gs-callout span{font-size:12.5px;color:rgba(10,10,10,.56)}
 .gs-eyebrow{display:flex;align-items:center;gap:10px;font-size:12px;color:rgba(10,10,10,.55)}

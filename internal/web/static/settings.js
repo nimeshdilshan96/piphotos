@@ -68,6 +68,7 @@
     photos: null,
     freeBytes: null,
     backup: '',
+    backupDrive: null,
   };
 
   function renderSidebarSummary() {
@@ -82,6 +83,35 @@
       b.hidden = false;
     } else {
       b.hidden = true;
+    }
+
+    const bdCard = $('sidebar-backup');
+    if (bdCard) {
+      const bd = summary.backupDrive;
+      if (!bd) {
+        bdCard.hidden = true;
+      } else {
+        const m = bd.mirror || null;
+        const running = m && m.status === 'running';
+        $('backup-drive-name').textContent = bd.name;
+        if (running) {
+          $('backup-drive-stats').textContent = 'Syncing…' + (bd.freeBytes ? ' · ' + fmtSize(bd.freeBytes) + ' free' : '');
+        } else if (bd.mounted) {
+          $('backup-drive-stats').textContent = 'Mounted' + (bd.totalBytes ? ' · ' + fmtSize(bd.freeBytes || 0) + ' free' : '');
+        } else {
+          $('backup-drive-stats').textContent = 'Offline · Unmounted';
+        }
+        if (running) {
+          $('backup-drive-mirror').textContent = 'Mirroring now…';
+        } else if (m && m.status === 'ok') {
+          $('backup-drive-mirror').textContent = 'Last mirror: ' + jobDate(m.completedAt);
+        } else if (m && m.status === 'failed') {
+          $('backup-drive-mirror').textContent = 'Last mirror failed';
+        } else {
+          $('backup-drive-mirror').textContent = 'Scheduled: 05:10 daily';
+        }
+        bdCard.hidden = false;
+      }
     }
   }
 
@@ -891,6 +921,10 @@
       hasActiveJobs = false;
       jobsDOM = null;
       phase.classList.remove('is-live');
+      if (!status || !status.enabled) {
+        summary.backupDrive = null;
+        renderSidebarSummary();
+      }
       const text = !status ? 'Unavailable' : status.degraded ? 'Attention' : 'Off';
       phase.textContent = text;
       badge.textContent = text;
@@ -906,6 +940,7 @@
     badge.hidden = false;
     if (typeof status.activePhotos === 'number') summary.photos = status.activePhotos;
     if (status.backupAt) summary.backup = jobDate(status.backupAt);
+    summary.backupDrive = status.backupDrive || null;
     renderSidebarSummary();
 
     const groups = new Map();
