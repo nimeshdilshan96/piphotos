@@ -3,7 +3,9 @@ package processing
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -21,21 +23,40 @@ type RunSummary struct {
 	Failed    int    `json:"failed"`
 }
 
+type MirrorStatus struct {
+	Status           string     `json:"status"`
+	StartedAt        *time.Time `json:"startedAt,omitempty"`
+	CompletedAt      *time.Time `json:"completedAt,omitempty"`
+	FilesTransferred int        `json:"filesTransferred,omitempty"`
+	BytesTransferred uint64     `json:"bytesTransferred,omitempty"`
+	DurationSec      int        `json:"durationSec,omitempty"`
+	Error            string     `json:"error,omitempty"`
+}
+
+type BackupDrive struct {
+	Name       string        `json:"name"`
+	Mounted    bool          `json:"mounted"`
+	FreeBytes  uint64        `json:"freeBytes,omitempty"`
+	TotalBytes uint64        `json:"totalBytes,omitempty"`
+	Mirror     *MirrorStatus `json:"mirror,omitempty"`
+}
+
 type Status struct {
-	Enabled            bool        `json:"enabled"`
-	Degraded           bool        `json:"degraded"`
-	Phase              string      `json:"phase"`
-	PauseReason        string      `json:"pauseReason,omitempty"`
-	LastSuccessfulScan *time.Time  `json:"lastSuccessfulScan,omitempty"`
-	WindowStart        *time.Time  `json:"windowStart,omitempty"`
-	WindowEnd          *time.Time  `json:"windowEnd,omitempty"`
-	OldestPendingAt    *time.Time  `json:"oldestPendingAt,omitempty"`
-	BackupAt           *time.Time  `json:"backupAt,omitempty"`
-	BackupConfigured   bool        `json:"backupConfigured"`
-	ProcessedLastHour  int         `json:"processedLastHour"`
-	ActivePhotos       int         `json:"activePhotos"`
-	Jobs               []JobCount  `json:"jobs"`
+	Enabled            bool         `json:"enabled"`
+	Degraded           bool         `json:"degraded"`
+	Phase              string       `json:"phase"`
+	PauseReason        string       `json:"pauseReason,omitempty"`
+	LastSuccessfulScan *time.Time   `json:"lastSuccessfulScan,omitempty"`
+	WindowStart        *time.Time   `json:"windowStart,omitempty"`
+	WindowEnd          *time.Time   `json:"windowEnd,omitempty"`
+	OldestPendingAt    *time.Time   `json:"oldestPendingAt,omitempty"`
+	BackupAt           *time.Time   `json:"backupAt,omitempty"`
+	BackupConfigured   bool         `json:"backupConfigured"`
+	ProcessedLastHour  int          `json:"processedLastHour"`
+	ActivePhotos       int          `json:"activePhotos"`
+	Jobs               []JobCount   `json:"jobs"`
 	Storage            []Volume     `json:"storage"`
+	BackupDrive        *BackupDrive `json:"backupDrive,omitempty"`
 	LastRun            *RunSummary  `json:"lastRun,omitempty"`
 	RecentRuns         []RunSummary `json:"recentRuns,omitempty"`
 }
@@ -63,6 +84,20 @@ func (s *Service) Status(ctx context.Context) Status {
 			stamp := fi.ModTime().UTC()
 			out.BackupAt = &stamp
 		}
+	}
+	if s.cfg.BackupMount != "" {
+		bd := &BackupDrive{
+			Name:    filepath.Base(filepath.Clean(s.cfg.BackupMount)),
+			Mounted: isMountPoint(s.cfg.BackupMount),
+		}
+		if bd.Mounted {
+			if v, err := volume(bd.Name, s.cfg.BackupMount); err == nil {
+				bd.FreeBytes = v.FreeBytes
+				bd.TotalBytes = v.TotalBytes
+			}
+		}
+		bd.Mirror = readMirrorStatus(s.cfg.State)
+		out.BackupDrive = bd
 	}
 	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
@@ -149,6 +184,26 @@ func (s *Service) readStatus(ctx context.Context, now time.Time, out *Status) er
 		out.LastRun = &first
 	}
 	return nil
+}
+
+func readMirrorStatus(stateDir string) *MirrorStatus {
+	if stateDir == "" {
+		return nil
+	}
+	f, err := os.Open(filepath.Join(stateDir, "mirror-status.json"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 16<<10))
+	if err != nil {
+		return nil
+	}
+	var m MirrorStatus
+	if err := json.Unmarshal(data, &m); err != nil || m.Status == "" {
+		return nil
+	}
+	return &m
 }
 
 func dbTime(n sql.NullInt64) *time.Time {

@@ -14,7 +14,7 @@ type Config struct {
 	Enabled                                                                                bool
 	People                                                                                 bool
 	InitialBackfill                                                                        bool
-	State, Cache, Backup, Mount, Places, PlacesSHA256, TagsProvider, TagsModel, TagsSHA256 string
+	State, Cache, Backup, Mount, BackupMount, Places, PlacesSHA256, TagsProvider, TagsModel, TagsSHA256 string
 	TagsProviderSHA256, TagsVersion                                                        string
 	FaceProvider, FaceProviderSHA256, FaceModel, FaceModelSHA256, FaceVersion              string
 	Previews                                                                               bool
@@ -37,6 +37,7 @@ func ConfigFromEnv(cache string, previews bool) (Config, error) {
 		State:              env("PIPHOTOS_STATE", "/var/lib/piphotos/state"),
 		Backup:             os.Getenv("PIPHOTOS_STATE_BACKUP"),
 		Mount:              os.Getenv("PIPHOTOS_SOURCE_MOUNT"),
+		BackupMount:        os.Getenv("PIPHOTOS_BACKUP_MOUNT"),
 		Places:             os.Getenv("PIPHOTOS_PLACES"),
 		PlacesSHA256:       os.Getenv("PIPHOTOS_PLACES_SHA256"),
 		TagsProvider:       os.Getenv("PIPHOTOS_TAG_PROVIDER"),

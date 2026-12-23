@@ -31,7 +31,7 @@ Database state stays in sync with Trash actions:
 - **People** (`#people`, shown when `PIPHOTOS_PEOPLE=true`) — avatar grid and inline detail view (rename, merge, forget, confirm/reject/split/exclude faces, `Show in Photos` via `/#search=...`, and `Purge face data`).
 - **Trash** (`#trash`) — soft-deleted photo cards with upright previews, **Restore**, **Delete**, and **Empty Trash**.
 - **Duplicates** (`#duplicates`, shown when `PIPHOTOS_DUPLICATES=true`) — read-only exact-copy and similar-photo groups linking to `/#photo=...`.
-- **Background jobs** (`#jobs`) — live phase badge (pulsing dot when jobs are running), per-job monochrome progress cards (percentage, animated bar, and `completed / total` plus active/queued/retry/failed/blocked counts updated in place without DOM flicker), worker metrics, and disk usage. Polls `GET /api/processing/status` adaptively: every 2 s while active jobs are visible on `#jobs`, every 5 s while idle on `#jobs`, and every 15 s on other Settings tabs.
+- **Background jobs** (`#jobs`) — live phase badge (pulsing dot when jobs are running), per-job monochrome progress cards (percentage, animated bar, and `completed / total` plus active/queued/retry/failed/blocked counts updated in place without DOM flicker), optional secondary backup drive card (`PIPHOTOS_BACKUP_MOUNT`) showing mount status, space bar, and latest overnight mirror status from `mirror-status.json`, worker metrics, and disk usage. Polls `GET /api/processing/status` adaptively: every 2 s while active jobs are visible on `#jobs`, every 5 s while idle on `#jobs`, and every 15 s on other Settings tabs.
 
 ## Keeping the scroll position
 

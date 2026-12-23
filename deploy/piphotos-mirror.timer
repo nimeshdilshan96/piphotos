@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily overnight PiPhotos mirror to secondary NAS drive
+
+[Timer]
+OnCalendar=*-*-* 05:10:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

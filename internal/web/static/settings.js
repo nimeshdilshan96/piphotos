@@ -800,11 +800,87 @@
     const cardsEl = el('div', 'gs-job-cards');
     const emptyEl = el('p', 'gs-hint', 'No jobs recorded yet.');
     emptyEl.hidden = true;
+    const backupEl = el('div', 'gs-backup-card');
+    backupEl.hidden = true;
     const dividerEl = el('div', 'gs-divider');
     const kvEl = el('dl', 'gs-kv');
-    info.replaceChildren(pauseEl, cardsEl, emptyEl, dividerEl, kvEl);
-    jobsDOM = { pause: pauseEl, cards: cardsEl, empty: emptyEl, divider: dividerEl, kv: kvEl, cardMap: new Map() };
+    info.replaceChildren(pauseEl, cardsEl, emptyEl, backupEl, dividerEl, kvEl);
+    jobsDOM = { pause: pauseEl, cards: cardsEl, empty: emptyEl, backup: backupEl, divider: dividerEl, kv: kvEl, cardMap: new Map() };
     return jobsDOM;
+  }
+
+  function fmtDuration(sec) {
+    const s = Math.max(0, Math.round(sec || 0));
+    if (s < 60) return s + 's';
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem ? m + 'm ' + rem + 's' : m + 'm';
+  }
+
+  function renderBackupDrive(box, bd) {
+    if (!bd) {
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    const mirror = bd.mirror || null;
+    const isRunning = mirror && mirror.status === 'running';
+    const head = el('div', 'gs-backup-head');
+    head.append(el('span', 'gs-backup-title', 'Backup drive · ' + bd.name));
+    const pillText = isRunning ? 'Syncing…' : bd.mounted ? 'Mounted' : 'Offline';
+    const pill = el('span', 'gs-status-pill' + (isRunning ? ' is-live' : ''), pillText);
+    head.append(pill);
+
+    const children = [head];
+    if (bd.mounted && bd.totalBytes > 0) {
+      const used = Math.max(0, bd.totalBytes - (bd.freeBytes || 0));
+      const pct = Math.min(100, Math.round((used / bd.totalBytes) * 100));
+      const meta = el('div', 'gs-space-meta');
+      meta.append(
+        el('strong', null, fmtSize(bd.freeBytes || 0) + ' available'),
+        el('span', null, fmtSize(used) + ' used of ' + fmtSize(bd.totalBytes) + ' (' + pct + '%)'),
+      );
+      const track = el('div', 'gs-space-track');
+      track.setAttribute('role', 'progressbar');
+      track.setAttribute('aria-label', bd.name + ' disk space used');
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', '100');
+      track.setAttribute('aria-valuenow', String(pct));
+      const fill = el('div', 'gs-space-fill');
+      fill.style.width = Math.max(used > 0 ? 1 : 0, pct) + '%';
+      track.append(fill);
+      children.push(meta, track);
+    }
+
+    let subText = '';
+    if (isRunning) {
+      subText = mirror.startedAt
+        ? 'Mirroring now (started ' + jobDate(mirror.startedAt) + ')…'
+        : 'Mirroring now…';
+    } else if (mirror && mirror.status === 'ok') {
+      const parts = ['Last overnight mirror: ' + jobDate(mirror.completedAt)];
+      if (mirror.filesTransferred > 0) {
+        parts.push(
+          mirror.filesTransferred.toLocaleString() +
+          (mirror.filesTransferred === 1 ? ' file' : ' files') +
+          ' (' + fmtSize(mirror.bytesTransferred || 0) + ')'
+        );
+      } else {
+        parts.push('up to date');
+      }
+      if (typeof mirror.durationSec === 'number') parts.push('in ' + fmtDuration(mirror.durationSec));
+      subText = parts.join(' · ');
+    } else if (mirror && mirror.status === 'failed') {
+      const when = mirror.completedAt ? ' (' + jobDate(mirror.completedAt) + ')' : '';
+      subText = 'Last mirror failed' + when + ': ' + (mirror.error || 'unknown error');
+    } else if (!bd.mounted) {
+      subText = 'Drive is offline or unmounted. Overnight mirror resumes automatically when connected.';
+    } else {
+      subText = 'Overnight mirror scheduled daily at 05:10.';
+    }
+    children.push(el('div', 'gs-backup-sub', subText));
+    box.replaceChildren(...children);
+    box.hidden = false;
   }
 
   function showProcessing(status) {
@@ -939,6 +1015,7 @@
 
     dom.cards.hidden = sortedTypes.length === 0;
     dom.empty.hidden = sortedTypes.length !== 0;
+    renderBackupDrive(dom.backup, status.backupDrive || null);
 
     const kvRows = [];
     const row = (name, value) => {

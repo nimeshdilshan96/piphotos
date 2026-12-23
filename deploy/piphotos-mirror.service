@@ -1,0 +1,9 @@
+[Unit]
+Description=Mirror PiPhotos library and SQLite backup to secondary NAS drive
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/local/sbin/piphotos-mirror.sh

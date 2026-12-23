@@ -203,6 +203,10 @@ curl -fsS http://127.0.0.1:8080/api/processing/status
 
 PiPhotos consumes `backup-now`, writes a consistent `library-backup.db`, runs a restore check (`VACUUM INTO` and `PRAGMA quick_check`) and updates `backupAt` (visible in **Settings → Background jobs**).
 
+### Overnight mirror to a second NAS drive
+
+Set `PIPHOTOS_BACKUP_MOUNT=/mnt/nas_disk2` in `/etc/default/piphotos` and install `deploy/piphotos-mirror.sh`, `deploy/piphotos-mirror.service`, and `deploy/piphotos-mirror.timer` to mirror `photos/` and `piphotos-backup/` (skipping regenerable `piphotos-cache/`) to the second drive daily at `05:10` after overnight maintenance finishes. The script uses `mountpoint -q` guards, `flock`, and `rsync --delete-delay --max-delete=500`, and writes `mirror-status.json` into `PIPHOTOS_STATE` so **Settings → Background jobs** reports mount state, free space, and the last mirror run without pausing normal processing if the backup drive is unplugged.
+
 ## How to tell whether setup worked
 
 | Check | Expected result |

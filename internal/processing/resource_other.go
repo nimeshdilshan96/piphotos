@@ -2,7 +2,10 @@
 
 package processing
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
 func sourceMount(name, _ string) (func() bool, error) {
 	if name != "" {
@@ -14,3 +17,11 @@ func sourceMount(name, _ string) (func() bool, error) {
 func platformPressure() string { return "" }
 
 func privateStateFS(string) bool { return true }
+
+func isMountPoint(name string) bool {
+	if name == "" {
+		return false
+	}
+	fi, err := os.Stat(name)
+	return err == nil && fi.IsDir()
+}

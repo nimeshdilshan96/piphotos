@@ -26,20 +26,34 @@ func sourceMount(name, root string) (func() bool, error) {
 		return nil, errors.New("source_mount_outside_root")
 	}
 	return func() bool {
-		file, err := os.Open("/proc/self/mountinfo")
-		if err != nil {
-			return false
-		}
-		defer file.Close()
-		sc := bufio.NewScanner(file)
-		for sc.Scan() {
-			fields := strings.Fields(sc.Text())
-			if len(fields) > 4 && mountField.Replace(fields[4]) == mount {
-				return true
-			}
-		}
-		return false
+		return isMountPoint(mount)
 	}, nil
+}
+
+func isMountPoint(name string) bool {
+	if name == "" {
+		return false
+	}
+	mount, err := filepath.Abs(name)
+	if err != nil {
+		return false
+	}
+	if resolved, err := absolute(mount); err == nil {
+		mount = resolved
+	}
+	file, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	sc := bufio.NewScanner(file)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) > 4 && mountField.Replace(fields[4]) == mount {
+			return true
+		}
+	}
+	return false
 }
 
 var mountField = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, "\\")
