@@ -1,6 +1,6 @@
 # Gallery and navigation
 
-**Browse.** The default grid shows six photos per row on desktop and three at widths up to 760 px. **Settings → General** (`/settings`) offers Auto, 3, 4, 6 and 8 columns and date order (persisted in `localStorage`). A manual selection overrides the responsive default. Square corners and 3:4 crops keep rows aligned. Open a tile to see the [full frame](02-photo-viewer.md). When `piphotos-drive-power.service` writes `drive-power.json` in `PIPHOTOS_STATE`, the homepage displays compact live status labels (`<drive> - awake`, `sleeping`, or `offline`) directly under the `LIBRARY | <count>` row by polling `GET /api/drives/power` every 5 s without waking idle drives.
+**Browse.** The default grid shows six photos per row on desktop and three at widths up to 760 px. **Settings → General** (`/settings`) offers Auto, 3, 4, 6 and 8 columns and date order (persisted in `localStorage`). A manual selection overrides the responsive default. Square corners and 3:4 crops keep rows aligned. Open a tile to see the [full frame](02-photo-viewer.md). When `piphotos-drive-power.service` writes `drive-power.json` in `PIPHOTOS_STATE`, the homepage displays compact live status labels (`<drive> - awake`, `sleeping`, or `offline`) with a Lucide `database` storage cylinder icon and colored status dot (`awake` green, `sleeping` grey at 78% opacity, `offline` amber) directly under the `LIBRARY | <count>` row by polling `GET /api/drives/power` every 5 s without waking idle drives.
 
 **Scroll.** The title, search and Pip dock as the heading reaches the top on desktop. Narrow layouts use a menu. On phones the controls dock as soon as scrolling begins and the header map stays hidden. The sticky date tracks the visible row and the highlighted divider segment follows scroll progress.
 
@@ -24,7 +24,7 @@ Database state stays in sync with Trash actions:
 
 ## Settings hub & Files browser
 
-**Settings** (`/settings`) uses a warm-monochrome two-column layout (`#F8F8F6` background, `#FDFDFC` `28 px`-rounded elevated panel, `#0A0A0A` active pills/chips/action buttons) with a sticky left sidebar synced to URL hashes:
+**Settings** (`/settings`) uses a warm-monochrome two-column layout (`#F8F8F6` background, `#FDFDFC` `28 px`-rounded elevated panel, `#0A0A0A` active pills/chips/action buttons) with a sticky left sidebar synced to URL hashes, plus compact sidebar callout cards showing the primary drive summary (`nas_disk1`) and, when `PIPHOTOS_BACKUP_MOUNT` is configured, the secondary backup drive (`nas_disk2` mount state, free space, and latest overnight mirror status):
 
 - **General** (`#general`) — `Photos per row` (`Auto`, `3`, `4`, `6`, `8`) and `Date order` chips saved in `localStorage`, plus **Upload photos**.
 - **Files** (`#files`, with `GET /files` redirecting to `/settings#files`) — read-only drive view rooted at `PIPHOTOS_STORAGE_ROOT` (flag `-storage-root`; defaults to `PIPHOTOS_DIR`). Queries `GET /api/storage` (cached 30 s, `?refresh=1` to rescan) and `GET /api/storage/dir?path=...` to show a compact available-space bar and a warm-monochrome monospace connector-line tree (lazy inline file listing, file counts, direct `/#photo=...` links, and restricted badges). Symlinks are skipped and path traversal is rejected.

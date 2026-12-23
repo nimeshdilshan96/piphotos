@@ -209,7 +209,7 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 
 ## How it behaves
 
-- **Scanning.** The whole folder is walked at start-up and every 5 minutes. Unchanged files are not re-read. An upload is indexed immediately. Hidden files and folders (`.name`) are skipped, as are Synology `@eaDir` folders, and the cache folder if it is inside the photos folder.
+- **Scanning.** The whole folder is walked at start-up and every 5 minutes while the app has been used within the last 10 minutes (or during the overnight processing window). When idle outside the night window, periodic walks pause so external HDDs can spin down; returning to the app, uploading, trashing, or restoring triggers an immediate rescan. Unchanged files are not re-read. Hidden files and folders (`.name`) are skipped, as are Synology `@eaDir` folders, and the cache folder if it is inside the photos folder.
 - **Thumbnails.** Grid JPEGs target 400 px on the short edge with a 1200 px long-edge cap at quality 85. Viewer JPEGs fit within 1600 px at quality 80. The service never upscales. A bounded pool handles on-demand requests and optional background grid generation. Stamps track the source size, modification time and preview version. During generation the gallery can show a placeholder or previous preview. With processing enabled, maintenance removes matching previews for confirmed missing sources after the grace period.
 - **Uploads.** Each file is streamed to a temp file next to its destination and checked to be a real image (by content). It is then renamed into place, so a power cut can't leave a half-written photo. Name collisions get `-1`, `-2`, …
 - **Shutdown.** SIGTERM finishes in-flight requests for up to 5 s.
@@ -249,7 +249,8 @@ Then open `http://<pi-name>:8080` (MagicDNS) or `http://100.x.y.z:8080` from any
 | POST | `/api/people/purge` | Purge stored face records, links, and names when `PIPHOTOS_PEOPLE=true`. |
 | GET | `/api/storage` | Cached drive capacity and directory tree for `/files` (`?refresh=1` to rescan). |
 | GET | `/api/storage/dir` | Direct children of `?path=...` (read-only, traversal-checked) with library photo IDs/thumbnails. |
-| GET | `/api/processing/status` | Read-only worker phase, pause reason, scan time, job counts, storage and backup status. |
+| GET | `/api/processing/status` | Read-only worker phase, pause reason, scan time, job counts, storage, optional `backupDrive` (`PIPHOTOS_BACKUP_MOUNT` mount/space/mirror status), and backup status. |
+| GET | `/api/drives/power` | Live NAS drive power states (`awake`, `sleeping`, `offline`) read from `drive-power.json` without waking idle drives. |
 | GET | `/healthz` | `ok` |
 
 A photo `id` is the base64url encoding of its path relative to the photos folder. Ids that decode to an absolute path or contain `..` are rejected with 400. Only indexed files are ever served, and symlinks that resolve outside the photos folder are ignored.

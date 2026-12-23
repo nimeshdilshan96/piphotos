@@ -207,6 +207,14 @@ PiPhotos consumes `backup-now`, writes a consistent `library-backup.db`, runs a 
 
 Set `PIPHOTOS_BACKUP_MOUNT=/mnt/nas_disk2` in `/etc/default/piphotos` and install `deploy/piphotos-mirror.sh`, `deploy/piphotos-mirror.service`, and `deploy/piphotos-mirror.timer` to mirror `photos/` and `piphotos-backup/` (skipping regenerable `piphotos-cache/`) to the second drive daily at `05:10` after overnight maintenance finishes. The script uses `mountpoint -q` guards, `flock`, and `rsync --delete-delay --max-delete=500`, and writes `mirror-status.json` into `PIPHOTOS_STATE` so **Settings → Background jobs** reports mount state, free space, and the last mirror run without pausing normal processing if the backup drive is unplugged.
 
+### Idle drive spin-down & power status
+
+To let mechanical NAS drives rest when unused:
+
+- **`hd-idle`** is configured in `/etc/default/hd-idle` with `-c ata` (verified on the ASMedia USB–SATA enclosure) and a `900 s` (15 minute) idle timeout per stable `/dev/disk/by-id/...` device (`-i 0` default so the SD card is untouched). Logs spin-up activity to `/var/log/hd-idle.log`.
+- **Zero-wake status monitor:** Install `deploy/piphotos-drive-power.sh` and `deploy/piphotos-drive-power.service`. It polls `smartctl -n standby` every 5 s and atomically writes `$PIPHOTOS_STATE/drive-power.json` so `GET /api/drives/power` shows live `awake` / `sleeping` / `offline` states on the homepage without waking sleeping drives or giving `piphotos` root privileges.
+- **Manual check (does not wake sleeping drives):** `sudo smartctl -n standby /dev/sda /dev/sdb`.
+
 ## How to tell whether setup worked
 
 | Check | Expected result |
