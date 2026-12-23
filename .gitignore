@@ -11,3 +11,4 @@ tools/siglip2-tagger/siglip2-tagger-*
 tools/face-worker/*.bin
 tools/face-worker/face-worker
 tools/face-worker/face-worker-*
+.agents/skills/piphotos-pi-deploy/
