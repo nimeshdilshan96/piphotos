@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,6 +26,10 @@ import (
 
 // rescanInterval picks up photos copied in over SCP or Syncthing.
 const rescanInterval = 5 * time.Minute
+
+// idleRescanAfter pauses periodic directory walks after this much HTTP
+// inactivity outside the overnight window so external HDDs can spin down.
+const idleRescanAfter = 10 * time.Minute
 
 func envOr(key, def string) string {
 	if v, ok := os.LookupEnv(key); ok && v != "" {
@@ -201,9 +206,27 @@ func run(photosDir, cacheDir, addr string, maxUpload int64, workers int, backupS
 		srv.FaceCrop = jobs.FaceCrop
 		srv.PurgePeople = jobs.PurgePeople
 	}
+	var lastActivity atomic.Int64
+	lastActivity.Store(time.Now().UnixNano())
+	lib.SetRescanAllowed(func() bool {
+		idle := time.Since(time.Unix(0, lastActivity.Load()))
+		return idle < idleRescanAfter || (jobs != nil && jobs.InNightWindow())
+	})
+	activityMiddleware := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/healthz" {
+				now := time.Now().UnixNano()
+				prev := lastActivity.Swap(now)
+				if time.Duration(now-prev) >= idleRescanAfter {
+					lib.Trigger()
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 	httpSrv := &http.Server{
 		Addr:              addr,
-		Handler:           api.Logging(srv.Handler()),
+		Handler:           api.Logging(activityMiddleware(srv.Handler())),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

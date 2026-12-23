@@ -68,12 +68,13 @@ type Library struct {
 	albums map[string][]*Photo // newest first; slices are replaced, never mutated
 	all    []*Photo
 
-	trigger     chan struct{}
-	onScan      []func([]*Photo)
-	onSnapshot  func([]*Photo, bool)
-	onAdd       func(*Photo)
-	restore     func(string, int64, time.Time) *Photo
-	sourceReady func() bool
+	trigger       chan struct{}
+	onScan        []func([]*Photo)
+	onSnapshot    func([]*Photo, bool)
+	onAdd         func(*Photo)
+	restore       func(string, int64, time.Time) *Photo
+	sourceReady   func() bool
+	rescanAllowed func() bool
 }
 
 // New opens a library rooted at dir, creating the folder if needed. Folders
@@ -113,6 +114,11 @@ func (l *Library) Root() string { return l.root }
 
 // SetLogger replaces the log function (tests silence it).
 func (l *Library) SetLogger(f func(string, ...any)) { l.logf = f }
+
+// SetRescanAllowed installs a predicate consulted before each periodic ticker
+// rescan. When it returns false, the ticker skips walking disk so external
+// drives can stay spun down. Explicit Trigger calls always run. Call before Run.
+func (l *Library) SetRescanAllowed(f func() bool) { l.rescanAllowed = f }
 
 // OnScan registers a callback run after every completed scan with the full
 // list of photos. Register before starting Run.
@@ -449,6 +455,9 @@ func (l *Library) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if l.rescanAllowed != nil && !l.rescanAllowed() {
+				continue
+			}
 		case <-l.trigger:
 		}
 		start := time.Now()

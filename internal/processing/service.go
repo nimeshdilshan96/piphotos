@@ -372,6 +372,13 @@ func (s *Service) localRequests(ctx context.Context, now time.Time) (bool, bool)
 	return runNow, backupNow
 }
 
+// InNightWindow reports whether local time is currently inside the configured
+// overnight processing window. It does no disk or database I/O.
+func (s *Service) InNightWindow() bool {
+	now := time.Now()
+	return phaseAt(now, windowAt(now, s.cfg)) == "overnight"
+}
+
 func (s *Service) runManualBackup(ctx context.Context) {
 	if s.cfg.Backup == "" {
 		log.Print("processing: backup_not_configured")

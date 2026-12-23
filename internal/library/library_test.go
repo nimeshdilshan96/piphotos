@@ -1,10 +1,12 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -311,4 +313,51 @@ func TestConcurrentAccess(t *testing.T) {
 	if n := len(l.All()); n != 24 {
 		t.Errorf("got %d photos, want 24", n)
 	}
+}
+
+func TestRunSkipsTickerWhenIdleAndStillTriggers(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "A", "one.jpg"), testutil.JPEG(t, testutil.Landscape(8, 8), 0, ""))
+	l := newLib(t, root)
+
+	var allowed atomic.Bool
+	var scans atomic.Int32
+	l.SetRescanAllowed(allowed.Load)
+	l.OnScan(func([]*Photo) { scans.Add(1) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		l.Run(ctx, 15*time.Millisecond)
+	}()
+
+	// While idle (allowed=false), ticker intervals must not trigger scans.
+	time.Sleep(60 * time.Millisecond)
+	if got := scans.Load(); got != 0 {
+		t.Fatalf("expected 0 ticker scans while idle, got %d", got)
+	}
+
+	// Explicit Trigger must always scan even when allowed=false.
+	l.Trigger()
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for scans.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("expected Trigger to run 1 scan while idle, got %d", got)
+	}
+
+	// Once active (allowed=true), periodic ticker scans resume.
+	allowed.Store(true)
+	deadline = time.Now().Add(500 * time.Millisecond)
+	for scans.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := scans.Load(); got < 2 {
+		t.Fatalf("expected ticker scans to resume when allowed=true, got %d", got)
+	}
+
+	cancel()
+	<-done
 }
