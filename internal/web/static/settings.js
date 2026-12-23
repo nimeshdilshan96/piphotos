@@ -111,6 +111,7 @@
     if (tab === 'people') renderPeopleListOrActive();
     if (tab === 'trash') renderTrash();
     if (tab === 'duplicates') renderDuplicates();
+    if (tab === 'jobs') pollProcessing();
   }
 
   for (const btn of document.querySelectorAll('.gs-side-link')) {
@@ -789,17 +790,36 @@
     } catch { /* ignore */ }
   }
 
+  let jobsDOM = null;
+  let hasActiveJobs = false;
+
+  function ensureJobsDOM(info) {
+    if (jobsDOM && info.contains(jobsDOM.kv)) return jobsDOM;
+    const pauseEl = el('p', 'gs-hint');
+    pauseEl.hidden = true;
+    const cardsEl = el('div', 'gs-job-cards');
+    const emptyEl = el('p', 'gs-hint', 'No jobs recorded yet.');
+    emptyEl.hidden = true;
+    const dividerEl = el('div', 'gs-divider');
+    const kvEl = el('dl', 'gs-kv');
+    info.replaceChildren(pauseEl, cardsEl, emptyEl, dividerEl, kvEl);
+    jobsDOM = { pause: pauseEl, cards: cardsEl, empty: emptyEl, divider: dividerEl, kv: kvEl, cardMap: new Map() };
+    return jobsDOM;
+  }
+
   function showProcessing(status) {
     const phase = $('processing-phase');
     const info = $('processing-info');
     const badge = $('badge-jobs');
-    info.replaceChildren();
     if (!status || status.degraded || !status.enabled) {
+      hasActiveJobs = false;
+      jobsDOM = null;
+      phase.classList.remove('is-live');
       const text = !status ? 'Unavailable' : status.degraded ? 'Attention' : 'Off';
       phase.textContent = text;
       badge.textContent = text;
       badge.hidden = false;
-      info.append(el('p', 'gs-hint', !status ? 'Could not load background job status.' :
+      info.replaceChildren(el('p', 'gs-hint', !status ? 'Could not load background job status.' :
         status.degraded ? 'Check the worker configuration and storage on the Pi.' :
         'Background processing is disabled on this server.'));
       return;
@@ -812,12 +832,119 @@
     if (status.backupAt) summary.backup = jobDate(status.backupAt);
     renderSidebarSummary();
 
-    if (status.pauseReason) info.append(el('p', 'gs-hint', 'Paused: ' + status.pauseReason.replace(/[_-]/g, ' ')));
-    const stats = el('dl', 'gs-kv');
+    const groups = new Map();
+    for (const { type, status: st, count } of status.jobs || []) {
+      if (!groups.has(type)) {
+        groups.set(type, { completed: 0, running: 0, queued: 0, retry: 0, blocked: 0, failed: 0, other: 0, total: 0 });
+      }
+      const g = groups.get(type);
+      const n = Number(count) || 0;
+      g.total += n;
+      if (st === 'completed') g.completed += n;
+      else if (st === 'running') g.running += n;
+      else if (st === 'queued') g.queued += n;
+      else if (st === 'retry') g.retry += n;
+      else if (st === 'blocked') g.blocked += n;
+      else if (st === 'failed') g.failed += n;
+      else g.other += n;
+    }
+
+    let runningTotal = 0;
+    let activeTotal = 0;
+    for (const g of groups.values()) {
+      runningTotal += g.running;
+      activeTotal += g.running + g.queued + g.retry;
+    }
+    hasActiveJobs = activeTotal > 0;
+    phase.classList.toggle('is-live', runningTotal > 0);
+
+    const dom = ensureJobsDOM(info);
+    if (status.pauseReason) {
+      dom.pause.textContent = 'Paused: ' + status.pauseReason.replace(/[_-]/g, ' ');
+      dom.pause.hidden = false;
+    } else {
+      dom.pause.hidden = true;
+    }
+
+    const sortedTypes = [...groups.keys()].sort((a, b) => {
+      const la = jobNames[a] || a.replaceAll('_', ' ');
+      const lb = jobNames[b] || b.replaceAll('_', ' ');
+      return la.localeCompare(lb);
+    });
+
+    const seen = new Set();
+    for (const type of sortedTypes) {
+      seen.add(type);
+      const g = groups.get(type);
+      const name = jobNames[type] || type.replaceAll('_', ' ');
+      const pct = g.total > 0
+        ? (g.completed === g.total ? 100 : Math.min(99, Math.floor((g.completed / g.total) * 100)))
+        : 0;
+
+      let entry = dom.cardMap.get(type);
+      if (!entry) {
+        const card = el('div', 'gs-job-card');
+        card.dataset.jobType = type;
+        const top = el('div', 'gs-job-top');
+        const title = el('div', 'gs-job-title');
+        const dot = el('span', 'gs-live-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        const titleText = el('span', null, name);
+        title.append(dot, titleText);
+        const pctEl = el('span', 'gs-job-pct');
+        top.append(title, pctEl);
+
+        const track = el('div', 'gs-job-track');
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '100');
+        track.setAttribute('aria-label', name + ' progress');
+        const fill = el('div', 'gs-job-fill');
+        track.append(fill);
+
+        const meta = el('div', 'gs-job-meta');
+        card.append(top, track, meta);
+        entry = { card, dot, titleText, pctEl, track, fill, meta };
+        dom.cardMap.set(type, entry);
+      }
+
+      entry.titleText.textContent = name;
+      entry.dot.hidden = g.running === 0;
+      entry.pctEl.textContent = pct + '%';
+      entry.track.setAttribute('aria-valuenow', String(pct));
+      entry.fill.style.width = pct + '%';
+      entry.fill.classList.toggle('has-progress', g.completed > 0);
+
+      const parts = [g.completed.toLocaleString() + ' / ' + g.total.toLocaleString()];
+      if (g.total > 0 && g.completed === g.total) {
+        parts[0] += ' completed';
+      } else {
+        if (g.running > 0) parts.push(g.running.toLocaleString() + ' running');
+        if (g.queued > 0) parts.push(g.queued.toLocaleString() + ' queued');
+        if (g.retry > 0) parts.push(g.retry.toLocaleString() + ' retry');
+        if (g.failed > 0) parts.push(g.failed.toLocaleString() + ' failed');
+        if (g.blocked > 0) parts.push(g.blocked.toLocaleString() + ' blocked');
+        if (g.other > 0) parts.push(g.other.toLocaleString() + ' pending');
+      }
+      entry.meta.textContent = parts.join(' · ');
+      dom.cards.append(entry.card);
+    }
+
+    for (const [type, entry] of dom.cardMap) {
+      if (!seen.has(type)) {
+        entry.card.remove();
+        dom.cardMap.delete(type);
+      }
+    }
+
+    dom.cards.hidden = sortedTypes.length === 0;
+    dom.empty.hidden = sortedTypes.length !== 0;
+
+    const kvRows = [];
     const row = (name, value) => {
       const pair = el('div');
       pair.append(el('dt', null, name), el('dd', null, value));
-      stats.append(pair);
+      kvRows.push(pair);
     };
     if (status.windowStart && status.windowEnd) {
       row('Night window', fmtTime.format(new Date(status.windowStart)) + ' – ' +
@@ -842,24 +969,12 @@
       const gb = (bytes) => (bytes / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 });
       row(disk.volume + ' space', gb(disk.freeBytes) + ' of ' + gb(disk.totalBytes) + ' GB free');
     }
-    info.append(stats);
+    dom.kv.replaceChildren(...kvRows);
+  }
 
-    const groups = new Map();
-    for (const { type, status: st, count } of status.jobs || []) {
-      if (!groups.has(type)) groups.set(type, []);
-      groups.get(type).push(count.toLocaleString() + ' ' + st.replaceAll('_', ' '));
-    }
-    if (!groups.size) {
-      info.append(el('p', 'gs-hint', 'No jobs recorded yet.'));
-      return;
-    }
-    const cards = el('div', 'gs-job-cards');
-    for (const [type, counts] of groups) {
-      const c = el('div', 'gs-job-card');
-      c.append(el('strong', null, jobNames[type] || type.replaceAll('_', ' ')), el('span', null, counts.join(' · ')));
-      cards.append(c);
-    }
-    info.append(cards);
+  function nextPollDelay() {
+    if (activeTab === 'jobs') return hasActiveJobs ? 2000 : 5000;
+    return 15000;
   }
 
   let processingTimer, processingRequest;
@@ -872,11 +987,11 @@
       .then((res) => { if (!res.ok) throw new Error('Status unavailable'); return res.json(); })
       .then((status) => {
         if (!request.signal.aborted) showProcessing(status);
-        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
+        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, nextPollDelay());
       })
       .catch(() => {
         if (!request.signal.aborted) showProcessing(null);
-        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, 15000);
+        if (!request.signal.aborted) processingTimer = setTimeout(pollProcessing, nextPollDelay());
       });
   }
   document.addEventListener('visibilitychange', () => {
